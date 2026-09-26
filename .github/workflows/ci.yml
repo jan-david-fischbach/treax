@@ -40,5 +40,6 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
+          cache-suffix: oracle
       - run: uv sync --extra test --extra oracle
       - run: uv run pytest -m oracle
