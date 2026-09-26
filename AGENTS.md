@@ -1,0 +1,109 @@
+# AGENTS.md: working on treax
+
+This file is for coding agents (and humans) picking up work in this repository. Read it
+fully before starting. Read `docs/ARCHITECTURE.md` next.
+
+## What treax is
+
+treax is a JAX port of [treams](https://github.com/tfp-photonics/treams). treams is the
+**reference oracle**: every kernel must match it numerically (complex128, typically
+rel 1e-12, never looser than treams' own test tolerances unless documented). The
+wavenumber `k` is a **leading batch axis `K`** (ADR-001).
+
+## Picking up an issue
+
+1. Find a ready issue:
+   `gh issue list --label status:ready --label agent-ready --search "no:assignee"`.
+   Prefer `priority:P0`, then lower milestone numbers (M0 before M1 ...).
+2. Check that its **Blocked by** issues are all closed (`gh issue view <n>`). The labels
+   are maintained automatically, but verify.
+3. Claim it. Assign yourself if possible, comment "Claimed by <agent/session>",
+   and swap the label: `gh issue edit <n> --add-label status:in-progress --remove-label status:ready`.
+4. Branch: `git switch -c issue-<n>-<short-slug>`.
+5. Read the treams source named in the issue. The treams sources are in the treams repo, or
+   in the installed package, which ships the Cython `.pyx` only in the sdist. Clone
+   https://github.com/tfp-photonics/treams for reading. Read treams' tests for that
+   function in `tests/unit/`.
+6. If the issue is too big (size:L), split it. Create sub-issues under the same epic
+   with explicit "Blocked by", and note the split in the original issue.
+7. Open a PR with `Closes #<n>`, the benchmark numbers, and any decisions made. Keep PRs
+   focused on one issue.
+8. If you find a problem outside your scope, open a new issue (label `status:ready` or
+   `status:blocked`, with the correct epic as parent) instead of widening the PR.
+
+Spikes (`type:spike`) end with an accepted ADR in `docs/adr/` and comments on the
+affected downstream issues. Put prototype code in `benchmarks/spikes/`.
+
+## Definition of Done (every feature issue)
+
+- Implementation follows the conventions below and lives in the module named in
+  `docs/PORTING_MAP.md`. Update the status column there.
+- Tests in `tests/unit/test_<module>.py`:
+  - golden data: add a generator to `scripts/gen_golden.py`, run it, and commit the `.npz`
+    (< 1 MB);
+  - live oracle tests marked `@pytest.mark.oracle` (random plus edge inputs);
+  - edge cases (zeros, poles, branch cuts with ±0j, large orders), ported from treams'
+    tests;
+  - `treax.testing.jit_variants` (jit and no-jit), vmap and K-axis consistency;
+  - finite gradients where the function is differentiable.
+- Kernels get a benchmark case in `benchmarks/bench_<module>.py`, and the numbers go in
+  the PR.
+- Docstrings in google style that cite the treams source (`file.pyx:line`).
+- Any deviation from treams goes in `docs/treams_discrepancies.md`, with a test.
+- CI is green.
+
+## Commands
+
+```bash
+uv sync --extra test --extra bench     # minimal dev env (CPU JAX)
+uv sync --extra dev                    # + treams oracle, h5py, ruff, pyyaml
+uv run pytest                          # all tests (oracle tests auto-skip without treams)
+uv run pytest -m oracle                # live comparison with treams
+uv run pytest --runslow                # include slow tests
+uv run ruff check . && uv run ruff format --check .
+uv run python scripts/gen_golden.py [name]           # regenerate golden data
+uv run python benchmarks/run.py --quick [--filter x] # benchmarks
+uv run python scripts/render_workplan.py             # after editing planning/workplan.yaml
+```
+
+If `VIRTUAL_ENV` points at another project, prefix uv commands with `env -u VIRTUAL_ENV`.
+Run long commands with a `timeout`. The first `uv sync` downloads jaxlib (~90 MB).
+
+## Conventions (summary; details in docs/ARCHITECTURE.md)
+
+- **Shapes:** `k` has shape `(K,)` → outputs `(K, ...)`. Layer-0 functions are elementwise
+  and broadcast over all leading axes.
+- **Static vs dynamic:** mode indices, lmax, 3j tensors and lattice point sets are host
+  NumPy and static (they fix shapes). k, positions, radii and materials are JAX arrays.
+- **Order tables:** `f_table(nmax, z) -> (*z.shape, nmax+1)`. Scalar treams-style
+  `f(n, z)` wrappers gather from the table.
+- **No data-dependent Python control flow.** Use `jnp.where` with the double-where
+  pattern for singular branches. Never raise inside kernels: return NaN or 0 like treams.
+- **dtype:** x64 is enabled on import. Derive dtypes from the inputs
+  (`jnp.result_type`) and never hard-code float64.
+- **API names and argument order follow treams** unless an ADR says otherwise.
+- **Data structures:** `equinox.Module` for layer 3 (ADR-003). chex for shape asserts in
+  tests.
+- **Tolerances:** use the constants in `treax.testing` and justify any loosening in a
+  comment.
+
+## Layout
+
+```
+src/treax/special/   layer 0/1: special functions, vector waves   (epics E2, E3)
+src/treax/lattice/   layer 1: lattice sums                        (E4)
+src/treax/{sw,cw,pw,coeffs}.py  layer 2 kernels                   (E5)
+src/treax/core/      layer 3 API                                  (E6)
+src/treax/testing.py tolerances, golden loading, jit_variants
+tests/unit, tests/golden   tests and treams golden data
+benchmarks/          run.py harness, bench_*.py cases, spikes/
+docs/                ARCHITECTURE, adr/, PORTING_MAP, treams_discrepancies, benchmarks/
+planning/            workplan.yaml (source of truth), WORKPLAN.md (generated)
+scripts/             gen_golden, create_issues, render_workplan
+```
+
+## Workplan maintenance
+
+`planning/workplan.yaml` is the plan, and GitHub issues are the live state. When you add
+or split issues on GitHub, mirror them in the YAML (same `[id]` title prefix) and
+re-render `planning/WORKPLAN.md`. `scripts/create_issues.py` is idempotent.

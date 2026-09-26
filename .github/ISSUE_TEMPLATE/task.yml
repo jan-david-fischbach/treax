@@ -1,0 +1,21 @@
+name: Task
+description: A unit of implementation work (one PR)
+labels: ["status:blocked"]
+body:
+  - type: input
+    id: epic
+    attributes: {label: Epic, description: "Parent epic, e.g. #3 (also add as sub-issue)"}
+    validations: {required: true}
+  - type: textarea
+    id: treams
+    attributes: {label: treams source to port, description: "file.pyx:lines"}
+  - type: textarea
+    id: scope
+    attributes: {label: Scope, description: "What exactly, API signature incl. K axis"}
+    validations: {required: true}
+  - type: textarea
+    id: tests
+    attributes: {label: Tests / oracle / tolerance}
+  - type: textarea
+    id: blocked
+    attributes: {label: Blocked by, description: "#n, #m (also add via 'Relationships' → blocked by)"}

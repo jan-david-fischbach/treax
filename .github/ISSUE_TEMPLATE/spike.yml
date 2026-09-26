@@ -1,0 +1,17 @@
+name: Spike
+description: Investigation / benchmark ending in an ADR
+labels: ["type:spike", "status:blocked"]
+body:
+  - type: textarea
+    id: question
+    attributes: {label: Question to answer}
+    validations: {required: true}
+  - type: textarea
+    id: options
+    attributes: {label: Options to evaluate}
+  - type: textarea
+    id: metrics
+    attributes: {label: Measurements (accuracy, compile/run time, memory; CPU/GPU)}
+  - type: input
+    id: adr
+    attributes: {label: ADR file, description: "docs/adr/NNN-*.md"}

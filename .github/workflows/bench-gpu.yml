@@ -1,0 +1,30 @@
+name: Benchmarks (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "runner label (e.g. ubuntu-latest or a self-hosted 'gpu' runner)"
+        default: ubuntu-latest
+      filter:
+        description: "benchmark name filter"
+        default: ""
+      extras:
+        description: "extra uv extras (e.g. '--extra cuda')"
+        default: ""
+
+jobs:
+  bench:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --extra test --extra bench --extra oracle ${{ inputs.extras }}
+      - run: uv run python benchmarks/run.py --filter "${{ inputs.filter }}" --out bench.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ github.run_id }}
+          path: bench.json

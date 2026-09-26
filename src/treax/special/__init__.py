@@ -1,0 +1,19 @@
+"""Special functions (layer 0 and layer 1 of the port).
+
+Port of ``treams.special``. See ``docs/PORTING_MAP.md`` for the mapping of each
+function to its treams source and GitHub issue.
+
+Conventions (ADR-001):
+
+* The wavenumber-carrying argument (``k``, ``kr``, ``x`` ...) may carry a leading batch
+  axis ``K``; all functions broadcast elementwise over leading axes.
+* Order-dependent functions are provided as *order tables*: ``f_table(nmax, z)``
+  returns shape ``(*z.shape, nmax + 1)`` (see ADR-002, pending spike #E1.1).
+* Integer orders/degrees (l, m, ...) that determine shapes are static Python ints or
+  host NumPy arrays; continuous arguments are JAX arrays.
+"""
+
+from treax.special._coord import car2sph, sph2car
+from treax.special._misc import minusonepow
+
+__all__ = ["car2sph", "minusonepow", "sph2car"]
