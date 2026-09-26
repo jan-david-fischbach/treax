@@ -2,7 +2,7 @@
 
 The entries below were found while surveying treams 0.4.7 for the port. Each entry
 records what treams does, the decision for treax (**reproduce** or **deviate**), and the
-test that pins the behaviour. The decisions are owned by issue [7.7]. Kernel issues add
+test that pins the behaviour. The decisions are owned by issue [#68](https://github.com/jan-david-fischbach/treax/issues/68) [7.7]. Kernel issues add
 entries when they find new cases.
 
 | id | where (treams) | treams behaviour | treax decision | status |

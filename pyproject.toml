@@ -31,7 +31,7 @@ oracle = ["treams>=0.4", "scipy<1.17"]
 io = ["h5py"]
 bench = ["pytest-benchmark", "tabulate"]
 cuda = ["jax[cuda12]>=0.10"]
-dev = ["treax[test,oracle,bench,io]", "ruff>=0.6", "pre-commit", "pyyaml"]
+dev = ["treax[test,oracle,bench,io]", "ruff>=0.6", "pre-commit"]
 
 [tool.hatch.version]
 source = "vcs"

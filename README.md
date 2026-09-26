@@ -15,8 +15,9 @@ Goals:
 - **treams-compatible API**: treams is the reference oracle for every kernel
   (float64/complex128, matching to about 1e-12 where treams itself is accurate).
 
-> Status: **bootstrap / pre-alpha**. The workplan lives in GitHub issues (epics E0–E7).
-> See [planning/WORKPLAN.md](planning/WORKPLAN.md) and [AGENTS.md](AGENTS.md).
+> Status: **bootstrap / pre-alpha**. The workplan lives exclusively in GitHub
+> [issues](../../issues) and [milestones](../../milestones): epics E0–E7 with
+> sub-issues and "blocked by" dependencies. See [AGENTS.md](AGENTS.md) for how to pick up work.
 
 ## Development
 

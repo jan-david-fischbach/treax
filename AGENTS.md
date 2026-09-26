@@ -12,11 +12,17 @@ wavenumber `k` is a **leading batch axis `K`** (ADR-001).
 
 ## Picking up an issue
 
+The **GitHub issues are the single source of truth** for the workplan: epics are parent
+issues (with sub-issues), milestones M0–M5 group phases, and dependencies are GitHub
+"blocked by" relationships. Titles carry a stable id, for example `[2.5]`; ids starting
+with `E` are epics.
+
 1. Find a ready issue:
    `gh issue list --label status:ready --label agent-ready --search "no:assignee"`.
    Prefer `priority:P0`, then lower milestone numbers (M0 before M1 ...).
-2. Check that its **Blocked by** issues are all closed (`gh issue view <n>`). The labels
-   are maintained automatically, but verify.
+2. Check that its blockers are all closed:
+   `gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by --jq '.[] | [.number, .state, .title]'`.
+   The `status:*` labels are maintained by `.github/workflows/unblock.yml`, but verify.
 3. Claim it. Assign yourself if possible, comment "Claimed by <agent/session>",
    and swap the label: `gh issue edit <n> --add-label status:in-progress --remove-label status:ready`.
 4. Branch: `git switch -c issue-<n>-<short-slug>`.
@@ -24,12 +30,12 @@ wavenumber `k` is a **leading batch axis `K`** (ADR-001).
    in the installed package, which ships the Cython `.pyx` only in the sdist. Clone
    https://github.com/tfp-photonics/treams for reading. Read treams' tests for that
    function in `tests/unit/`.
-6. If the issue is too big (size:L), split it. Create sub-issues under the same epic
-   with explicit "Blocked by", and note the split in the original issue.
+6. If the issue is too big (size:L), split it into new issues (see "Managing issues"
+   below) and note the split in the original issue.
 7. Open a PR with `Closes #<n>`, the benchmark numbers, and any decisions made. Keep PRs
    focused on one issue.
-8. If you find a problem outside your scope, open a new issue (label `status:ready` or
-   `status:blocked`, with the correct epic as parent) instead of widening the PR.
+8. If you find a problem outside your scope, open a new issue (see "Managing issues")
+   instead of widening the PR.
 
 Spikes (`type:spike`) end with an accepted ADR in `docs/adr/` and comments on the
 affected downstream issues. Put prototype code in `benchmarks/spikes/`.
@@ -56,14 +62,13 @@ affected downstream issues. Put prototype code in `benchmarks/spikes/`.
 
 ```bash
 uv sync --extra test --extra bench     # minimal dev env (CPU JAX)
-uv sync --extra dev                    # + treams oracle, h5py, ruff, pyyaml
+uv sync --extra dev                    # + treams oracle, h5py, ruff
 uv run pytest                          # all tests (oracle tests auto-skip without treams)
 uv run pytest -m oracle                # live comparison with treams
 uv run pytest --runslow                # include slow tests
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/gen_golden.py [name]           # regenerate golden data
 uv run python benchmarks/run.py --quick [--filter x] # benchmarks
-uv run python scripts/render_workplan.py             # after editing planning/workplan.yaml
 ```
 
 If `VIRTUAL_ENV` points at another project, prefix uv commands with `env -u VIRTUAL_ENV`.
@@ -98,12 +103,22 @@ src/treax/testing.py tolerances, golden loading, jit_variants
 tests/unit, tests/golden   tests and treams golden data
 benchmarks/          run.py harness, bench_*.py cases, spikes/
 docs/                ARCHITECTURE, adr/, PORTING_MAP, treams_discrepancies, benchmarks/
-planning/            workplan.yaml (source of truth), WORKPLAN.md (generated)
-scripts/             gen_golden, create_issues, render_workplan
+scripts/             gen_golden (treams golden data)
 ```
 
-## Workplan maintenance
+## Managing issues (the workplan lives on GitHub only)
 
-`planning/workplan.yaml` is the plan, and GitHub issues are the live state. When you add
-or split issues on GitHub, mirror them in the YAML (same `[id]` title prefix) and
-re-render `planning/WORKPLAN.md`. `scripts/create_issues.py` is idempotent.
+Do not keep plans, task lists or dependency graphs in the repository. Put them in issues.
+
+- **New issue:** use a template (task, spike or epic). The title is `[<id>] <area>: <what>`,
+  with the next free id in the epic (for example `[2.13]`). Add labels (`type:*`, `layer:*`,
+  `priority:*`, `size:*`, `status:ready|blocked`, and `agent-ready` if it is fully
+  specified) and the epic's milestone.
+- **Parent epic** (sub-issue link):
+  `gh api -X POST repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<issue database id>`.
+  Get the database id with `gh api repos/{owner}/{repo}/issues/<n> --jq .id`.
+- **Dependencies:**
+  `gh api -X POST repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by -F issue_id=<blocker database id>`.
+  Also write "Blocked by #x" in the body for readability.
+- **Overview:** the milestones page, the epic issues (sub-issue progress), and the
+  "treax" GitHub Project board.
