@@ -93,8 +93,9 @@ cube `[-N, N]^d`.**
    limits (199/19/9) are the fallback of (a), but the pre-pass is **not** capped at them:
    in 3d the reciprocal sum needs 16 shells at k a = 30, where treams' 9 shells give a
    relative error of 7.5e-7. The pre-pass may go up to a hard limit (proposal: 199/39/24
-   shells) and treax is then more accurate than treams; this goes into
-   `docs/treams_discrepancies.md`. Near the treams cap, treax is at least as accurate as
+   shells) and treax is then more accurate than treams. The maintainer accepted this
+   deviation on #17; it is entry D12 in `docs/treams_discrepancies.md`, and its test is
+   added with the 3d reciprocal sum in #40 (and #39). Near the treams cap, treax is at least as accurate as
    treams (it sums whole shells for every (k, l) instead of stopping early per element).
 3. For 3d and for the `2 lmax` sums of the translation coefficients, the static sum is
    evaluated in shell blocks with `lax.scan` over a **static** number of blocks
@@ -132,6 +133,13 @@ cube `[-N, N]^d`.**
   (verified: 7.5e-7 relative error at k a = 30, exact to 1e-15 up to k a = 20). treax
   lets the pre-pass exceed it (decision 2); tests against treams at large k a in 3d
   must use k a <= 20 or compare with a treax reference with more shells.
-- Not measured: treams' `_shift` variants of the 1d sums (off-axis shift), the 2d
-  spherical sums with the real summand, and `lmax > 10`. They use the same point sets
-  and kernels, so they are not expected to change the decision.
+- Deferred to E4 (not measured in the spike; they use the same point sets and kernels,
+  so they are not expected to change the decision): treams' `_shift` variants of the
+  1d sums (off-axis shift), the 2d spherical sums (`{real,rec}sumsw2d`) with the real
+  summand, and the real-space 3d timing with the real `intkambe` (the spike used a
+  pure-JAX stand-in; the treams callback costs about 4 us per value, and E2's tables
+  replace both). They are tracked as comments on #39 [4.3], #40 [4.4] and #43 [4.7].
+- `lmax > 10` was not benchmarked. The maintainer decided on #17 that this is not
+  needed yet; it is to be considered at the end of treax development (tracked on
+  #65 [7.4]). Memory grows with the number of modes `M = (lmax + 1)^2`, which the
+  shell-block scan (decision 3) bounds.
