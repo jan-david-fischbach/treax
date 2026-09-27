@@ -11,7 +11,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jax.test_util import check_grads
 
 from treax.core._types import (
     HashableArray,
@@ -20,7 +19,12 @@ from treax.core._types import (
     TMatrix,
     solve,
 )
-from treax.testing import RTOL_TIGHT, assert_allclose_c, jit_variants
+from treax.testing import (
+    RTOL_TIGHT,
+    assert_allclose_c,
+    check_transformations,
+    jit_variants,
+)
 
 K = 3
 
@@ -159,17 +163,33 @@ class TestNoRetrace:
 
 
 class TestGrad:
-    def test_grad_positions_k0(self, setup):
+    def test_transformations_positions_k0(self, setup):
+        # jit vs no-jit, K axis == loop over k0[i:i+1], finite grads and check_grads
+        # w.r.t. positions and k0. The modes are static (closed over by the helper).
+        # vmap is checked separately below: positions and k0 have different leading
+        # axes, and vmapping k0 would drop the K axis that PhysicsArray requires.
         basis, k0, _ = setup
 
+        def fn(modes, pos, k0):
+            return cluster(SphericalWaveBasis(modes, pos), k0).data
+
+        out = check_transformations(
+            fn,
+            (basis.modes, basis.positions, k0),
+            static_argnums=0,
+            k_axis_arg=2,
+            k_keepdims=True,
+            vmap=False,
+            grad_argnums=(1, 2),
+            check_grads_order=1,
+        )
+        chex.assert_shape(out, (K, len(basis), len(basis)))
+
         def loss(pos, k0):
-            b = SphericalWaveBasis(basis.modes, pos)
-            return jnp.sum(jnp.abs(cluster(b, k0).data) ** 2)
+            return jnp.sum(jnp.abs(fn(basis.modes, pos, k0)) ** 2)
 
         gp, gk = jax.grad(loss, argnums=(0, 1))(basis.positions, k0)
-        assert jnp.all(jnp.isfinite(gp)) and jnp.all(jnp.isfinite(gk))
         assert jnp.any(gp != 0) and jnp.any(gk != 0)
-        check_grads(loss, (basis.positions, k0), order=1, modes=("rev",))
 
     def test_grad_of_pytree(self, setup):
         # Gradient w.r.t. the whole basis PyTree: cotangent lands on positions only.
@@ -249,12 +269,6 @@ class TestPhysicsArray:
         assert out.basis[0].modes == sub.modes
         assert_allclose_c(out.data, np.asarray(tm.data)[:, [5, 0, 7]][:, :, [5, 0, 7]])
         assert_allclose_c(out.basis[0].positions, basis.positions)
-
-    def test_k_axis_consistency(self, setup):
-        basis, k0, _ = setup
-        full = cluster(basis, k0).data
-        for i in range(K):
-            assert_allclose_c(full[i : i + 1], cluster(basis, k0[i : i + 1]).data)
 
     def test_vmap_over_positions(self, setup):
         basis, k0, rng = setup
