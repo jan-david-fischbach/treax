@@ -3,9 +3,9 @@
 Called by `.github/workflows/unblock.yml` when an issue is closed, and runnable
 locally (needs an authenticated `gh` CLI, standard library only):
 
-    python scripts/unblock.py 42                 # issue #42 was just closed
-    python scripts/unblock.py 42 --dry-run       # only report what would change
-    python scripts/unblock.py 42 --repo owner/name
+    uv run python scripts/unblock.py 42                 # issue #42 was just closed
+    uv run python scripts/unblock.py 42 --dry-run       # only report what would change
+    uv run python scripts/unblock.py 42 --repo owner/name
 
 For every issue that the closed issue blocks (GitHub issue dependencies API,
 `issues/<n>/dependencies/blocking`), the script checks all of that issue's

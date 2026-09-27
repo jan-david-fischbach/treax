@@ -75,8 +75,17 @@ uv run python benchmarks/run.py --grid k=1,64 n=1e2,1e4 --out new.json  # grid s
 uv run python benchmarks/run.py --report docs/benchmarks/<id>.md       # reference file
 uv run python benchmarks/run.py --compare old.json new.json            # regressions
 uv sync --extra bench --extra cuda  # then run.py --report: GPU benchmarks (local only, no GPU CI)
-python scripts/unblock.py <closed issue> [--dry-run] # relabel unblocked issues (gh CLI)
+uv run python scripts/unblock.py <closed issue> [--dry-run] # relabel unblocked issues (gh CLI)
 ```
+
+**Always go through `uv run`.** Run every Python command, test, linter and script as
+`uv run <cmd>` (`uv run pytest`, `uv run ruff ...`, `uv run python script.py`). Do not call
+`.venv/bin/python`, a system `python`/`python3` or a hard-coded uv binary path, and do not
+activate a venv or set `PYTHONPATH`. uv resolves the locked environment of the checkout
+it runs in, which also works inside git worktrees. Write commands in docs, docstrings, PR
+descriptions and agent prompts the same way. `uv.lock` needs a recent uv: if uv fails to
+parse it, run `uv self update` (uv 0.5.4 is too old). Install the git hook through uv as
+well: `uv tool install pre-commit && pre-commit install`. Do not commit with `--no-verify`.
 
 If `VIRTUAL_ENV` points at another project, prefix uv commands with `env -u VIRTUAL_ENV`.
 Run long commands with a `timeout`. The first `uv sync` downloads jaxlib (~90 MB).
@@ -106,7 +115,7 @@ src/treax/special/   layer 0/1: special functions, vector waves   (epics E2, E3)
 src/treax/lattice/   layer 1: lattice sums                        (E4)
 src/treax/{sw,cw,pw,coeffs}.py  layer 2 kernels                   (E5)
 src/treax/core/      layer 3 API                                  (E6)
-src/treax/testing.py tolerances, golden loading, jit_variants
+src/treax/testing/  tolerances, golden loading, jit_variants, check_transformations
 tests/unit, tests/golden   tests and treams golden data
 benchmarks/          run.py harness, bench_*.py cases, spikes/
 docs/                ARCHITECTURE, adr/, PORTING_MAP, treams_discrepancies, benchmarks/
