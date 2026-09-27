@@ -74,6 +74,8 @@ uv run python benchmarks/run.py --quick [--filter x] # benchmarks
 uv run python benchmarks/run.py --grid k=1,64 n=1e2,1e4 --out new.json  # grid sweep
 uv run python benchmarks/run.py --report docs/benchmarks/<id>.md       # reference file
 uv run python benchmarks/run.py --compare old.json new.json            # regressions
+uv sync --extra bench --extra cuda  # then run.py --report: GPU benchmarks (local only, no GPU CI)
+python scripts/unblock.py <closed issue> [--dry-run] # relabel unblocked issues (gh CLI)
 ```
 
 If `VIRTUAL_ENV` points at another project, prefix uv commands with `env -u VIRTUAL_ENV`.

@@ -40,7 +40,7 @@ Dependencies point strictly downwards. Lower layers never import higher ones.
 Static quantities are computed once on the host (cache keyed by `lmax` etc.) and closed over
 or passed as `equinox.field(static=True)`. They must never be JAX tracers.
 
-### 3. Order tables (ADR-002, pending spike E1.1)
+### 3. Order tables (ADR-002, decided)
 
 Functions whose cost depends on an integer order (Bessel, Legendre, incgamma, intkambe,
 Wigner-d) are implemented as tables. `f_table(nmax, z)` returns `(*z.shape, nmax + 1)` by a
@@ -59,9 +59,21 @@ from the table.
   "double where" pattern), so gradients stay finite.
 * Special functions get `jax.custom_jvp` rules from their analytic derivatives (E2.11).
 
-### 5. PyTrees (ADR-003, pending spike E1.2)
+### 5. PyTrees (ADR-003, decided)
 
-* Layer 3 types are `equinox.Module`s.
+* Layer 3 types are `equinox.Module`s and are used with plain `jax.jit`/`grad`/`vmap`
+  (not `eqx.filter_jit`). Fields are changed with `eqx.tree_at`.
+* Integer mode tables are static fields of type `HashableArray` (read-only NumPy with
+  a cached hash). `poltype` and `modetype` are static strings. `k0 (K,)`, positions,
+  material parameters and matrix data `(K, ...)` are dynamic leaves.
+* Positions live in the basis as a dynamic field. Two bases are compatible when their
+  modes are equal. Positions and `k0` are never compared.
+* The `PhysicsArray` replacement is an explicit wrapper (`data`, `k0`, per-axis
+  `basis`/`poltype`/`modetype`) with `@`, `inv`, `T`, `solve`, `+ - *` and indexing by
+  sub-basis. Conflicting static annotations on contracted axes raise `ValueError` at
+  trace time. There is no `__array_ufunc__` propagation.
+* A new basis costs one retrace (about 0.2 s plus compile, `docs/benchmarks/e1.2.md`),
+  so keep the basis fixed inside loops over continuous parameters.
 * chex is used in tests: `chex.variants` for jit/no-jit, `chex.assert_shape` and
   `chex.assert_trees_all_close`.
 

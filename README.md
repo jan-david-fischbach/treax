@@ -1,5 +1,7 @@
 # treax
 
+[![CI](https://github.com/jan-david-fischbach/treax/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jan-david-fischbach/treax/actions/workflows/ci.yml)
+
 **treax** is a port of [treams](https://github.com/tfp-photonics/treams) (T-matrix
 based electromagnetic scattering) from Cython to [JAX](https://github.com/jax-ml/jax).
 
@@ -32,7 +34,8 @@ uv run python scripts/gen_golden.py  # regenerate golden data from treams
 ```
 
 For GPU: `uv sync --extra dev --extra cuda`. Consumer GPUs have low FP64 throughput;
-performance is judged on CPU and datacenter GPUs (see ADR-002).
+performance is judged on CPU and datacenter GPUs (see ADR-002). GPU benchmarks run
+locally, not in CI (see docs/benchmarks/README.md).
 
 ## Documentation map
 
