@@ -121,6 +121,64 @@ def misc():
     }
 
 
+def exp1_edge_inputs():
+    """Edge inputs for E1 (#20): pole, both sides of the cut, large |z|, overflow."""
+    return np.array(
+        [
+            0j,
+            complex(-0.0, 0.0),
+            1e-300 + 0j,
+            2 + 4j,  # treams tests/unit/test_special.py:34
+            -3 + 0j,  # incgamma(0, ...) 'zero_negreal', test_special.py:23-24
+            complex(-3, -0.0),
+            complex(-3, 1e-300),
+            complex(-3, -1e-300),
+            -39.9 + 0j,
+            complex(-39.9, -0.0),
+            -45 + 0j,
+            4.855 + 0j,  # scipy's worst point (D14)
+            5.0 + 0j,
+            40.0 + 0j,
+            700 + 0j,
+            800 + 0j,
+            -700 + 0j,
+            -800 + 0j,  # overflow: treams gives nan + nan j (D15)
+            1e5j,
+            -1e5j,
+            1e300 + 1e300j,
+            complex(np.inf, 0),
+            complex(-np.inf, 0),
+            complex(np.nan, 0),
+            complex(0, np.inf),
+        ]
+    )
+
+
+@generator
+def exp1():
+    rng = np.random.default_rng(20)
+    n = 1500
+    r = np.exp(rng.uniform(np.log(1e-4), np.log(1e3), n))
+    z = r * np.exp(1j * rng.uniform(-np.pi, np.pi, n))
+    # close to the negative real axis (branch cut), both sides
+    m = 300
+    zc = -np.exp(rng.uniform(np.log(1e-2), np.log(1e2), m)) + 1j * rng.choice(
+        [-1, 1], m
+    ) * np.exp(rng.uniform(np.log(1e-12), np.log(1.0), m))
+    z = np.concatenate([z, zc, exp1_edge_inputs()])
+    x = np.concatenate(
+        [np.exp(rng.uniform(np.log(1e-4), np.log(700), 200)), [0.0, -3.0, np.inf]]
+    )
+    with np.errstate(invalid="ignore"):
+        # E1(z) = incgamma(0, z): treams calls scipy's exp1 (_integrals.pyx:45)
+        return {
+            "z": z,
+            "exp1_z": treams.special.incgamma(0, z),
+            "x": x,
+            "exp1_x": treams.special.incgamma(0, x),
+        }
+
+
 def _serialize(data):
     buf = io.BytesIO()
     np.savez_compressed(buf, **data)

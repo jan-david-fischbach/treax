@@ -21,6 +21,21 @@ def _treams_sph2car(r):
     return treams.special.sph2car(r)
 
 
+def _complex_args(k, n):
+    """`k` batches of `n` complex arguments, |z| log-uniform in [1e-2, 1e2], all
+    quadrants, so every branch of exp1 (series, continued fraction, asymptotic) is hit.
+    """
+    rng = np.random.default_rng(0)
+    r = np.exp(rng.uniform(np.log(1e-2), np.log(1e2), (k, n)))
+    return (r * np.exp(1j * rng.uniform(-np.pi, np.pi, (k, n))),)
+
+
+def _treams_exp1(z):
+    import treams
+
+    return treams.special.incgamma(0, z)  # scipy exp1 (_integrals.pyx:45)
+
+
 def _evals(k, n):
     return k * n  # one coordinate transform per point
 
@@ -43,6 +58,15 @@ CASES = [
         make_inputs=_points,
         treax_fn=special.sph2car,
         treams_fn=_treams_sph2car,
+        grid=_GRID,
+        quick_grid=_QUICK,
+        evals=_evals,
+    ),
+    Case(
+        name="special.exp1",
+        make_inputs=_complex_args,
+        treax_fn=special.exp1,
+        treams_fn=_treams_exp1,
         grid=_GRID,
         quick_grid=_QUICK,
         evals=_evals,
