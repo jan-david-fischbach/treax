@@ -48,18 +48,32 @@ fixed-length recurrence (`lax.scan` or an unrolled loop). Higher layers gather t
 they need with static index arrays. Scalar treams-compatible wrappers (`f(n, z)`) gather
 from the table.
 
-### 4. Precision and numerics (ADR-004, draft)
+### 4. Precision and numerics (ADR-004, accepted)
 
 * `import treax` enables `jax_enable_x64`. The reference dtypes are float64 and complex128.
 * Branch cuts and the handling of `±0j` follow treams exactly. Any deviation is recorded in
   `docs/treams_discrepancies.md`.
-* No data-dependent Python control flow. Special cases use `jnp.where` with the
-  "double where" pattern, so gradients stay finite.
+* Invalid input: traced values give NaN, static values (orders, `lmax`, indices) raise
+  `ValueError` at trace time, like treams. Test tolerances per module: `treax.testing.tol`.
+* No data-dependent Python control flow. Special cases use `treax.special.safe_where` (the
+  "double where" pattern), so gradients stay finite.
 * Special functions get `jax.custom_jvp` rules from their analytic derivatives (E2.11).
 
-### 5. PyTrees (ADR-003, pending spike E1.2)
+### 5. PyTrees (ADR-003, decided)
 
-* Layer 3 types are `equinox.Module`s.
+* Layer 3 types are `equinox.Module`s and are used with plain `jax.jit`/`grad`/`vmap`
+  (not `eqx.filter_jit`). Fields are changed with `eqx.tree_at`.
+* Integer mode tables are static fields of type `HashableArray` (read-only NumPy with
+  a cached hash). `poltype` and `modetype` are static strings. `k0 (K,)`, positions,
+  material parameters and matrix data `(K, ...)` are dynamic leaves.
+* Positions live in the basis as a dynamic field. Two bases are compatible when their
+  modes are equal. Positions and `k0` are never compared.
+* The `PhysicsArray` replacement is an explicit wrapper (`data`, `k0`, per-axis
+  `basis`/`poltype`/`modetype`) with `@`, `inv`, `T`, `solve`, `+ - *` and indexing by
+  sub-basis. Conflicting static annotations on contracted axes raise `ValueError` at
+  trace time. There is no `__array_ufunc__` propagation.
+* A new basis costs one retrace (about 0.2 s plus compile, `docs/benchmarks/e1.2.md`),
+  so keep the basis fixed inside loops over continuous parameters.
 * chex is used in tests: `chex.variants` for jit/no-jit, `chex.assert_shape` and
   `chex.assert_trees_all_close`.
 
@@ -76,10 +90,15 @@ from the table.
    runs in CI.
 2. **Live oracle** (`@pytest.mark.oracle`): run against the installed treams, with random
    and edge inputs.
-3. **mpmath** high-precision references for special functions in regions where treams or
-   scipy are themselves inaccurate.
-4. **Transformation variants**: jit/no-jit (`chex.variants`), `vmap` equals broadcasting,
-   the leading `K` axis equals a loop over `k`, and `grad` is finite (with `check_grads`
-   where differentiable).
+3. **mpmath** high-precision references (`treax.testing.mp_reference`, cached in
+   `tests/golden/mp_*.npz`) for special functions in regions where treams or scipy are
+   themselves inaccurate, plus hypothesis strategies for the delicate regions
+   (`treax.testing.strategies`).
+4. **Transformation variants** (`treax.testing.check_transformations`): jit/no-jit,
+   `vmap` equals broadcasting, the leading `K` axis equals a loop over `k`, and `grad` is
+   finite (optionally with `check_grads`).
+
+Golden files stay below 1 MB each; `scripts/gen_golden.py --check` detects drift
+against the installed treams. Details: CONTRIBUTING.md, "Writing a kernel test".
 5. **Benchmarks** (`benchmarks/`): every kernel issue adds a case, including a treams
    baseline.

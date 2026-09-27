@@ -28,8 +28,8 @@ jobs:
         run: |
           ruff=$(uv export --locked --extra dev --no-hashes --no-emit-project | grep '^ruff==')
           echo "RUFF=$ruff" >> "$GITHUB_ENV"
-      - run: uvx "$RUFF" check --output-format=github .
-      - run: uvx "$RUFF" format --check .
+      - run: uvx --from "$RUFF" ruff check --output-format=github .
+      - run: uvx --from "$RUFF" ruff format --check .
 
   test:
     name: test (py${{ matrix.python }})

@@ -52,8 +52,10 @@ affected downstream issues. Put prototype code in `benchmarks/spikes/`.
     tests;
   - `treax.testing.jit_variants` (jit and no-jit), vmap and K-axis consistency;
   - finite gradients where the function is differentiable.
-- Kernels get a benchmark case in `benchmarks/bench_<module>.py`, and the numbers go in
-  the PR.
+- Kernels get a benchmark case in `benchmarks/bench_<module>.py` (a `Case` with a
+  parameter `grid`, see docs/benchmarks/README.md), and the numbers go in the PR.
+  Reference results go in `docs/benchmarks/<issue id>.md` (for example `0.4.md`),
+  written by `benchmarks/run.py --report`.
 - Docstrings in google style that cite the treams source (`file.pyx:line`).
 - Any deviation from treams goes in `docs/treams_discrepancies.md`, with a test.
 - CI is green.
@@ -69,6 +71,10 @@ uv run pytest --runslow                # include slow tests
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/gen_golden.py [name]           # regenerate golden data
 uv run python benchmarks/run.py --quick [--filter x] # benchmarks
+uv run python benchmarks/run.py --grid k=1,64 n=1e2,1e4 --out new.json  # grid sweep
+uv run python benchmarks/run.py --report docs/benchmarks/<id>.md       # reference file
+uv run python benchmarks/run.py --compare old.json new.json            # regressions
+uv sync --extra bench --extra cuda  # then run.py --report: GPU benchmarks (local only, no GPU CI)
 python scripts/unblock.py <closed issue> [--dry-run] # relabel unblocked issues (gh CLI)
 ```
 
