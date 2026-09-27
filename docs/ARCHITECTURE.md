@@ -65,11 +65,18 @@ from the table.
 * chex is used in tests: `chex.variants` for jit/no-jit, `chex.assert_shape` and
   `chex.assert_trees_all_close`.
 
-### 6. Lattice sums (ADR-005, pending spike E1.4)
+### 6. Lattice sums (ADR-005)
 
 * The adaptive shell loops of treams (stop when two consecutive shells change the sum by
-  < 1e-10; at most 200/20/10 shells in 1d/2d/3d) are replaced by a static point set with a
-  mask, evaluated for all `(l, m)` and all `K` at once.
+  < 1e-10; at most 200/20/10 shells in 1d/2d/3d) are replaced by a masked sum over a
+  **static** cube `[-N, N]^d`, evaluated for all `(l, m)` and all `K` at once.
+* `N` is a static, hashable argument (`nshells`). If it is not given, a cheap host
+  pre-pass (Gaussian-decay bound per shell, no special functions) picks it from concrete
+  `k`, rounded up to a small bucket set and capped at treams' limits. If `k` is traced,
+  the fallback is treams' maximal cube.
+* 3d sums and the `2 lmax` sums of translation coefficients run over shell blocks with a
+  `lax.scan` over a static number of blocks (reverse-mode safe) to bound memory. No
+  `lax.while_loop`: it breaks reverse-mode gradients.
 * `eta = 0` reproduces treams' automatic choice (`_esum.pyx:41-56`).
 
 ## Testing strategy
