@@ -56,3 +56,65 @@ class TestCar2Sph:
     def test_grad_finite(self):
         g = jax.grad(lambda r: special.car2sph(r)[0])(jnp.array([1.0, 2.0, 3.0]))
         assert_allclose_c(g, np.array([1.0, 2.0, 3.0]) / np.sqrt(14))
+
+
+class TestSafeWhere:
+    @jit_variants
+    def test_values(self, variant):
+        x = jnp.array([-1.0, 0.0, 2.0])
+        out = variant(lambda x: special.safe_where(x != 0, lambda y: 1 / y, x, 0.0))(x)
+        np.testing.assert_array_equal(out, [-1.0, 0.0, 0.5])
+
+    def test_grad_finite_at_masked_point(self):
+        def f(x):
+            return special.safe_where(x > 0, jnp.log, x, 0.0)
+
+        g = jax.vmap(jax.grad(f))(jnp.array([0.0, -1.0, 2.0]))
+        np.testing.assert_array_equal(g, [0.0, 0.0, 0.5])
+        # the single-where version is NaN at x = 0: this is what the helper prevents
+        naive = jax.grad(lambda x: jnp.where(x > 0, jnp.log(x), 0.0))(0.0)
+        assert np.isnan(naive)
+
+    def test_complex_multiple_args(self):
+        z = jnp.array([0j, 1 + 1j])
+        w = jnp.array([2.0 + 0j, 0.5j])
+        out = special.safe_where(
+            z != 0, lambda a, b: b / a, (z, w), jnp.nan + 0j, safe_x=(1.0, 0.0)
+        )
+        assert np.isnan(out[0])
+        assert_allclose_c(out[1], 0.5j / (1 + 1j))
+        assert out.dtype == jnp.complex128
+
+    def test_preserves_signed_zero(self):
+        z = jnp.array([complex(-1.0, -0.0)])
+        out = special.safe_where(z != 0, lambda y: y, z, 0j)
+        assert np.signbit(np.imag(out[0]))
+
+    def test_mismatched_safe_x(self):
+        with pytest.raises(ValueError, match="safe values"):
+            special.safe_where(True, lambda a, b: a, (1.0, 2.0), 0.0, safe_x=(1.0,))
+
+    @jit_variants
+    def test_batch_k_axis(self, variant):
+        x = np.random.default_rng(4).normal(size=(3, 5))  # (K, N)
+        out = variant(lambda x: special.safe_where(x > 0, jnp.sqrt, x, 0.0))(x)
+        chex.assert_shape(out, (3, 5))
+        assert_allclose_c(out, np.where(x > 0, np.sqrt(np.abs(x)), 0.0))
+
+
+class TestSafeDiv:
+    @jit_variants
+    def test_values(self, variant):
+        out = variant(special.safe_div)(jnp.array([1.0, 2.0]), jnp.array([0.0, 4.0]))
+        np.testing.assert_array_equal(out, [0.0, 0.5])
+
+    def test_complex_fallback(self):
+        out = special.safe_div(1j, jnp.array([0j, 2j]), fallback=jnp.nan)
+        assert np.isnan(out[0])
+        assert_allclose_c(out[1], 0.5)
+
+    def test_grad_finite(self):
+        g = jax.grad(lambda b: special.safe_div(1.0, b))(0.0)
+        assert g == 0.0
+        g = jax.grad(lambda a: special.safe_div(a, 0.0))(1.0)
+        assert g == 0.0
