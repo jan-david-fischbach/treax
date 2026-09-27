@@ -16,8 +16,14 @@ uv run python benchmarks/run.py --quick --filter <case> \
 Add free-text notes (conclusions, caveats) below the generated table, paste the table
 into the PR description, and commit the `.md` (the JSON in `benchmarks/results/` is
 git-ignored; attach it to the PR if a later comparison needs it). Re-running on other
-hardware (for example the manual GPU workflow `bench-gpu.yml`) appends a new section
-rather than replacing the old one.
+hardware appends a new section rather than replacing the old one.
+
+GPU benchmarks run locally (there is no GPU CI runner). On a machine with a CUDA GPU:
+
+```bash
+uv sync --extra bench --extra cuda
+uv run python benchmarks/run.py --quick --filter <case> --report docs/benchmarks/<id>.md
+```
 
 ## Harness (`benchmarks/run.py`)
 
