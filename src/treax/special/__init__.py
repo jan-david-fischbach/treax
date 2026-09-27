@@ -14,6 +14,22 @@ Conventions (ADR-001):
 """
 
 from treax.special._coord import car2sph, sph2car
-from treax.special._misc import minusonepow, safe_div, safe_where
+from treax.special._misc import (
+    csqrt,
+    factorial_ratio_sqrt,
+    ipow,
+    minusonepow,
+    safe_div,
+    safe_where,
+)
 
-__all__ = ["car2sph", "minusonepow", "safe_div", "safe_where", "sph2car"]
+__all__ = [
+    "car2sph",
+    "csqrt",
+    "factorial_ratio_sqrt",
+    "ipow",
+    "minusonepow",
+    "safe_div",
+    "safe_where",
+    "sph2car",
+]

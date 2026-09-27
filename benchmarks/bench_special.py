@@ -48,3 +48,28 @@ CASES = [
         evals=_evals,
     ),
 ]
+
+
+def _complex_points(k, n):
+    """`k` batches of `n` random complex numbers, shape (k, n)."""
+    rng = np.random.default_rng(0)
+    return (rng.normal(size=(k, n)) + 1j * rng.normal(size=(k, n)),)
+
+
+def _c_csqrt(z):
+    # treams calls C csqrt, which numpy.sqrt wraps; there is no Python-level treams
+    # function for it (special/_misc.pyx is cdef only)
+    return np.sqrt(z)
+
+
+CASES.append(
+    Case(
+        name="special.csqrt",
+        make_inputs=_complex_points,
+        treax_fn=special.csqrt,
+        treams_fn=_c_csqrt,
+        grid=_GRID,
+        quick_grid=_QUICK,
+        evals=_evals,
+    )
+)
