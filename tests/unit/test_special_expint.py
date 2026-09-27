@@ -2,7 +2,7 @@
 
 treams computes E1 through scipy (``incgamma(0, z)``, treams/special/_integrals.pyx:45).
 scipy's complex ``exp1`` (specfun ``E1Z``) loses up to 1.3e-12 near ``|z| = 5``
-(D12 in docs/treams_discrepancies.md), so the comparisons with treams use
+(D14 in docs/treams_discrepancies.md), so the comparisons with treams use
 ``RTOL_TREAMS`` and the mpmath comparisons use the issue target ``RTOL_MP``.
 """
 
@@ -29,7 +29,7 @@ from treax.testing import strategies as tst
 # Issue target against mpmath; the implementation reaches 1.2e-14 (module docstring).
 RTOL_MP = 1e-13
 # Loosened beyond tol("special") = 1e-12 because treams (scipy E1Z) itself is only
-# accurate to ~1.3e-12 near |z| = 5 (D12). treams' own test uses rtol 1e-10 for exp1
+# accurate to ~1.3e-12 near |z| = 5 (D14). treams' own test uses rtol 1e-10 for exp1
 # (tests/unit/test_special.py:39).
 RTOL_TREAMS = 5e-12
 
@@ -153,7 +153,7 @@ class TestExp1:
         np.testing.assert_array_equal(out, [np.nan, np.inf, 0.0, np.nan, np.nan, 0.0])
 
     def test_overflow(self):
-        # E1 ~ exp(-z) / z overflows for Re z < -709; treams returns NaN + NaN j (D13)
+        # E1 ~ exp(-z) / z overflows for Re z < -709; treams returns NaN + NaN j (D15)
         out = special.exp1(np.array([-800 + 0j, -1e5 + 1j, -750 - 300j]))
         assert np.all(np.isnan(out.real)) and np.all(np.isnan(out.imag))
         assert np.isfinite(special.exp1(-705 + 0j))

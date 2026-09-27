@@ -23,7 +23,7 @@ Accuracy against mpmath (40 digits) on 12650 points with ``|z|`` in ``[1e-3, 80]
 all quadrants and down to ``1e-10`` from the cut: max relative error 1.2e-14, 99 %
 below 2.5e-15. scipy's ``E1Z`` uses the series up to ``|z| = 5`` and loses up to about
 5e-13 there, so the comparison with treams is limited by treams (see
-``docs/treams_discrepancies.md``, D12).
+``docs/treams_discrepancies.md``, D14).
 
 The branch cut is the negative real axis. The sign of a zero imaginary part selects the
 side, like scipy: ``E1(-x + 0j) = -Ei(x) - i pi`` and ``E1(-x - 0j) = -Ei(x) + i pi``.
@@ -110,7 +110,7 @@ def _exp1_complex(z):
     # jump like scipy's E1Z (-i pi on the upper side, +i pi for -0j)
     on_cut = use_asym & (x < 0) & (y == 0)
     asym = asym - jnp.where(on_cut, 1j * jnp.copysign(jnp.pi, y), 0)
-    # exp(-z) overflows for Re z < -709: treams returns NaN + NaN j there (D13)
+    # exp(-z) overflows for Re z < -709: treams returns NaN + NaN j there (D15)
     nan = jnp.asarray(complex(jnp.nan, jnp.nan), z.dtype)
     asym = jnp.where(use_asym & ~jnp.isfinite(asym), nan, asym)
 
