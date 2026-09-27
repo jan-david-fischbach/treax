@@ -20,7 +20,7 @@ jobs:
         with:
           sparse-checkout: scripts/unblock.py
           sparse-checkout-cone-mode: false
-      # The same logic runs locally: python scripts/unblock.py <closed issue> [--dry-run]
+      # The same logic runs locally: uv run python scripts/unblock.py <closed issue> [--dry-run]
       - name: Relabel issues whose blockers are all closed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

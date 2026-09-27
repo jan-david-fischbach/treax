@@ -1,6 +1,6 @@
 """Pivot bench.py JSON results into markdown tables (one row per grid point).
 
-python benchmarks/spikes/e1_1_eval/report.py cpu.json [gpu.json ...]
+uv run python benchmarks/spikes/e1_1_eval/report.py cpu.json [gpu.json ...]
 """
 
 import json

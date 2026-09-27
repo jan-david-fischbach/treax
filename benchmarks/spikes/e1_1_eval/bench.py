@@ -2,7 +2,7 @@
 
 Run from the repository root:
 
-    python benchmarks/spikes/e1_1_eval/bench.py [--filter table] [--no-treams] \
+    uv run python benchmarks/spikes/e1_1_eval/bench.py [--filter table] [--no-treams] \
         [--out results.json] [--repeat 3]
 
 Output shape (K, N, lmax+1) complex128. `evals` = K * N * (lmax+1). Skipped points
