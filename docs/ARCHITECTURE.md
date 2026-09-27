@@ -48,13 +48,15 @@ fixed-length recurrence (`lax.scan` or an unrolled loop). Higher layers gather t
 they need with static index arrays. Scalar treams-compatible wrappers (`f(n, z)`) gather
 from the table.
 
-### 4. Precision and numerics (ADR-004, draft)
+### 4. Precision and numerics (ADR-004, accepted)
 
 * `import treax` enables `jax_enable_x64`. The reference dtypes are float64 and complex128.
 * Branch cuts and the handling of `±0j` follow treams exactly. Any deviation is recorded in
   `docs/treams_discrepancies.md`.
-* No data-dependent Python control flow. Special cases use `jnp.where` with the
-  "double where" pattern, so gradients stay finite.
+* Invalid input: traced values give NaN, static values (orders, `lmax`, indices) raise
+  `ValueError` at trace time, like treams. Test tolerances per module: `treax.testing.tol`.
+* No data-dependent Python control flow. Special cases use `treax.special.safe_where` (the
+  "double where" pattern), so gradients stay finite.
 * Special functions get `jax.custom_jvp` rules from their analytic derivatives (E2.11).
 
 ### 5. PyTrees (ADR-003, pending spike E1.2)

@@ -1,14 +1,20 @@
 """Testing utilities: tolerance policy, complex comparisons and golden data.
 
-Tolerance policy (ADR-004, draft):
+Tolerance policy (ADR-004, docs/adr/004-precision-numerics.md):
 
 * ``RTOL_TIGHT = 1e-12``: default when comparing against treams for smooth regions.
-* ``RTOL_DEFAULT = 1e-9``: the tolerance treams itself uses in most special-function
-  tests (tests/unit/test_special.py); use when treams' own accuracy is the limit.
-* ``RTOL_LATTICE = 1e-6``: lattice sums (treams stops at an absolute 1e-10 change).
+* ``RTOL_DEFAULT = 1e-9``: the tolerance treams itself uses in most tests
+  (``isclose(..., rel_tol=1e-9)`` in tests/unit/test_{special,sw,cw,pw,tmatrix}.py);
+  use when treams' own accuracy is the limit.
+* ``RTOL_LATTICE = 1e-6``: lattice sums (tests/unit/test_lattice_module.py; treams
+  stops the shell loops at an absolute 1e-10 change).
 * ``ATOL_ZERO = 4e-14``: absolute floor for values that should vanish (treams' EPSSQ).
+* ``ATOL_DIRECT_SUM = 2e-7``: Ewald vs direct sums (treams' EPS,
+  tests/integration/test_compare_direct_sum.py).
 
-Use the tightest tolerance that passes and document any loosening in the test.
+Per-module defaults are in ``TOLERANCES``; use ``tol("<module>")``. Use the tightest
+tolerance that passes and document any loosening in the test. Never go looser than the
+module's ``TOLERANCES`` entry without an entry in docs/treams_discrepancies.md.
 
 Further helpers (see CONTRIBUTING.md, "Writing a kernel test"):
 
@@ -24,6 +30,7 @@ Further helpers (see CONTRIBUTING.md, "Writing a kernel test"):
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -31,6 +38,56 @@ RTOL_TIGHT = 1e-12
 RTOL_DEFAULT = 1e-9
 RTOL_LATTICE = 1e-6
 ATOL_ZERO = 4e-14
+ATOL_DIRECT_SUM = 2e-7
+
+
+class Tol(NamedTuple):
+    """Relative and absolute tolerance for ``assert_allclose_c``."""
+
+    rtol: float
+    atol: float
+
+
+#: Loosest tolerance allowed per module when comparing against treams or mpmath
+#: (ADR-004). Keys are treax module names; ``tol`` falls back to the parent package.
+TOLERANCES: dict[str, Tol] = {
+    # layer 0: elementwise, closed forms or short recurrences
+    "special": Tol(RTOL_TIGHT, ATOL_ZERO),
+    # order recurrences (Bessel, Legendre, incgamma tables) lose digits with order;
+    # treams' own tests use 1e-9
+    "special.bessel": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "special.legendre": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "special.integrals": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    # layer 1: sums over 3j tensors / products of tables
+    "special.waves": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "special.translation": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "lattice": Tol(RTOL_LATTICE, ATOL_ZERO),
+    # layer 2 and 3: treams' own kernel tests use 1e-9
+    "sw": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "cw": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "pw": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "coeffs": Tol(RTOL_DEFAULT, ATOL_ZERO),
+    "core": Tol(RTOL_DEFAULT, ATOL_ZERO),
+}
+
+
+def tol(module: str) -> dict[str, float]:
+    """Return ``{"rtol": ..., "atol": ...}`` for ``module`` (ADR-004).
+
+    Looks up ``module`` in ``TOLERANCES`` and falls back to parent packages, so
+    ``tol("special.bessel.sph")`` uses the ``"special.bessel"`` entry.
+
+    Usage::
+
+        assert_allclose_c(actual, expected, **tol("special.bessel"))
+    """
+    key = module.removeprefix("treax.")
+    while key:
+        if key in TOLERANCES:
+            return TOLERANCES[key]._asdict()
+        key = key.rpartition(".")[0]
+    raise KeyError(f"no tolerance defined for module {module!r}")
+
 
 GOLDEN_DIR = Path(__file__).resolve().parents[3] / "tests" / "golden"
 #: Golden-data size policy: every file in ``tests/golden`` must stay below 1 MB
@@ -95,15 +152,19 @@ from treax.testing._mpmath import mp_reference  # noqa: E402
 from treax.testing._transformations import check_transformations  # noqa: E402
 
 __all__ = [
+    "ATOL_DIRECT_SUM",
     "ATOL_ZERO",
     "GOLDEN_DIR",
     "MAX_GOLDEN_BYTES",
     "RTOL_DEFAULT",
     "RTOL_LATTICE",
     "RTOL_TIGHT",
+    "TOLERANCES",
+    "Tol",
     "assert_allclose_c",
     "check_transformations",
     "jit_variants",
     "load_golden",
     "mp_reference",
+    "tol",
 ]

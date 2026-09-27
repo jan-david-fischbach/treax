@@ -7,7 +7,7 @@ Update the status column in the PR that closes the issue.
 
 | treams | treax | issue | status |
 |---|---|---|---|
-| `special/_misc.pyx` minusonepow, ipow, fused math | `special/_misc.py` | [#18](https://github.com/jan-david-fischbach/treax/issues/18) [2.1] | 🟡 (minusonepow) |
+| `special/_misc.pyx` minusonepow, ipow, fused math | `special/_misc.py` | [#18](https://github.com/jan-david-fischbach/treax/issues/18) [2.1] | 🟡 (minusonepow, safe_where, safe_div) |
 | `special/_coord.pyx`, `_gufuncs.pyx:485-1091` (car2sph …, vcar2sph …) | `special/_coord.py` | [#29](https://github.com/jan-david-fischbach/treax/issues/29) [2.12] | 🟡 (car2sph, sph2car) |
 | scipy `erfc` (complex), used in `_integrals.pyx` | `special/_erf.py` | [#19](https://github.com/jan-david-fischbach/treax/issues/19) [2.2] | ⬜ |
 | scipy `exp1` (complex) | `special/_expint.py` | [#20](https://github.com/jan-david-fischbach/treax/issues/20) [2.3] | ⬜ |
