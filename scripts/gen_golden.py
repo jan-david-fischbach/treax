@@ -44,6 +44,83 @@ def coord():
     return {"car": car, "car2sph": treams.special.car2sph(car)}
 
 
+def _csqrt_edge_inputs():
+    """Complex edge grid: signed zeros, branch cut, huge/tiny moduli, inf, nan.
+
+    Tiny moduli stay above the range where C csqrt returns subnormals (XLA flushes
+    those to zero; see ``treax.special.csqrt``).
+    """
+    vals = [0.0, 1.0, 4.0, 3.0, 1e-300, 1e-200, 1e300, 1e308, 1.7e308, np.inf]
+    vals = vals + [-v for v in vals] + [np.nan]
+    return np.array([complex(a, b) for a in vals for b in vals])
+
+
+@generator
+def misc():
+    """special/_misc.pyx helpers (#18). treams declares them cdef only, so the
+    references are the C library functions treams calls (C csqrt through NumPy, libc
+    lgamma through ``math``) plus ``treams.special.sph_harm``, which combines lgamma,
+    csqrt and minusonepow (_waves.pyx:40-75)."""
+    import math
+
+    rng = np.random.default_rng(18)
+    z_rand = (rng.normal(size=256) + 1j * rng.normal(size=256)) * 10.0 ** rng.uniform(
+        -150, 150, 256
+    )
+    csqrt_z = np.concatenate([_csqrt_edge_inputs(), z_rand])
+    # sqrt(a!/b!) exactly as treams' _waves.pyx:72 evaluates it
+    fr_a, fr_b = (x.ravel() for x in np.meshgrid(np.arange(41), np.arange(41)))
+    fr_a = np.concatenate([fr_a, [100, 170, 200, 50, -1, 3, -2]])
+    fr_b = np.concatenate([fr_b, [100, 30, 180, 200, 2, -1, -3]])
+
+    def _fr(a, b):
+        try:
+            return math.exp(0.5 * (math.lgamma(a + 1) - math.lgamma(b + 1)))
+        except ValueError:  # math.lgamma raises at poles; libc returns inf
+            la = math.inf if a < 0 else math.lgamma(a + 1)
+            lb = math.inf if b < 0 else math.lgamma(b + 1)
+            return math.exp(0.5 * (la - lb)) if la != lb else math.nan
+
+    fr_ref = np.array([_fr(int(a), int(b)) for a, b in zip(fr_a, fr_b, strict=True)])
+    # ipow: exponentiation by squaring on C long, wraps modulo 2**64
+    ip_base = np.array([0, 1, -1, 2, -2, 3, 7, -5, 10, 2, 3, 12345], dtype=np.int64)
+    ip_exp = np.array([0, 5, 7, 10, 3, 0, 20, 5, 18, 63, 41, 9], dtype=np.int64)
+    ip_ref = np.array(
+        [
+            (int(b) ** int(e) + 2**63) % 2**64 - 2**63
+            for b, e in zip(ip_base, ip_exp, strict=True)
+        ],
+        dtype=np.int64,
+    )
+    # sph_harm(l, l, phi, theta) with complex theta: N_ll (-1)^l (2l-1)!! w^l e^{il phi}
+    # with w = csqrt(1 - cos(theta)^2) (clpmv) and N_ll ~ sqrt(0!/(2l)!) (csph_harm)
+    sh_l = np.array([0, 1, 2, 3, 5, 8, 10])
+    sh_theta = np.concatenate(
+        [
+            rng.normal(size=12) + 1j * rng.normal(size=12),
+            [1j, -1j, 2j, np.pi + 1j, np.pi - 1j, 0.3 + 0j, 0.3 - 0.2j],
+        ]
+    )
+    sh_phi = rng.uniform(-np.pi, np.pi, sh_theta.size)
+    sh_ref = treams.special.sph_harm(
+        sh_l[:, None], sh_l[:, None], sh_phi, sh_theta
+    ).astype(complex)
+    return {
+        "csqrt_z": csqrt_z,
+        "csqrt": np.sqrt(csqrt_z),
+        "fr_a": fr_a,
+        "fr_b": fr_b,
+        "factorial_ratio_sqrt": fr_ref,
+        "ipow_base": ip_base,
+        "ipow_exp": ip_exp,
+        "ipow": ip_ref,
+        "sph_harm_l": sh_l,
+        "sph_harm_phi": sh_phi,
+        "sph_harm_theta": sh_theta,
+        "sph_harm_ll": sh_ref,
+    }
+
+
 def _serialize(data):
     buf = io.BytesIO()
     np.savez_compressed(buf, **data)
