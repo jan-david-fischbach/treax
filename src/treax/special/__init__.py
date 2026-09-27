@@ -13,6 +13,24 @@ Conventions (ADR-001):
   host NumPy arrays; continuous arguments are JAX arrays.
 """
 
+from treax.special._bessel_sph import (
+    spherical_hankel1,
+    spherical_hankel1_d,
+    spherical_hankel1_d_table,
+    spherical_hankel1_table,
+    spherical_hankel2,
+    spherical_hankel2_d,
+    spherical_hankel2_d_table,
+    spherical_hankel2_table,
+    spherical_jn,
+    spherical_jn_d,
+    spherical_jn_d_table,
+    spherical_jn_table,
+    spherical_yn,
+    spherical_yn_d,
+    spherical_yn_d_table,
+    spherical_yn_table,
+)
 from treax.special._coord import car2sph, sph2car
 from treax.special._erf import erfc, wofz
 from treax.special._expint import exp1
@@ -36,5 +54,21 @@ __all__ = [
     "safe_div",
     "safe_where",
     "sph2car",
+    "spherical_hankel1",
+    "spherical_hankel1_d",
+    "spherical_hankel1_d_table",
+    "spherical_hankel1_table",
+    "spherical_hankel2",
+    "spherical_hankel2_d",
+    "spherical_hankel2_d_table",
+    "spherical_hankel2_table",
+    "spherical_jn",
+    "spherical_jn_d",
+    "spherical_jn_d_table",
+    "spherical_jn_table",
+    "spherical_yn",
+    "spherical_yn_d",
+    "spherical_yn_d_table",
+    "spherical_yn_table",
     "wofz",
 ]

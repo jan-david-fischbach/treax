@@ -168,6 +168,56 @@ def misc():
     }
 
 
+def bessel_sph_inputs():
+    """Arguments for the spherical Bessel golden data (#22), shared with the tests.
+
+    Random |z| in [1e-6, 1e3] in all four quadrants with |Im z| <= 60, plus the real
+    axis (both signs of zero imaginary part), the imaginary axis and small |z|.
+    """
+    rng = np.random.default_rng(22)
+    r = 10.0 ** rng.uniform(-6, 3, 64)
+    th = rng.uniform(-np.pi, np.pi, 64)
+    z = r * np.exp(1j * th)
+    z = z[np.abs(z.imag) <= 60]
+    edge = [
+        2 + 1j, 3 + 4j, 4 + 1j, 0.5, 3.0, 25.0, 80.0, -2.0, -7.5, 1e-3, 1e-6,
+        complex(-2, 0.0), complex(-2, -0.0), complex(3, -0.0), 20j, -20j, 5 - 45j,
+        -60 + 30j, 1e-5 + 1e-5j, 61 + 20j,
+    ]  # fmt: skip
+    return np.concatenate([z, np.array(edge, dtype=complex)])
+
+
+@generator
+def bessel_sph():
+    """special/_bessel.pyx:34-56 and scipy spherical_jn/yn as re-exported by treams."""
+    z = bessel_sph_inputs()
+    n = np.arange(31)
+    zc = z[:, None]
+    x = np.array([0.0, 0.5, 3.0, 25.0, 80.0, -2.0, -7.5, 1e-3, 1e-6, 150.0])[:, None]
+    out = {"z": z, "x": x[:, 0], "nmax": np.array(30)}
+    sp = treams.special
+    for name, f in [
+        ("jn", sp.spherical_jn),
+        ("yn", sp.spherical_yn),
+        ("jn_d", sp.spherical_jn_d),
+        ("yn_d", sp.spherical_yn_d),
+        ("h1", sp.spherical_hankel1),
+        ("h2", sp.spherical_hankel2),
+        ("h1_d", sp.spherical_hankel1_d),
+        ("h2_d", sp.spherical_hankel2_d),
+    ]:
+        out[name] = np.asarray(f(n, zc), dtype=complex)
+    for name, f in [
+        ("jn", sp.spherical_jn),
+        ("yn", sp.spherical_yn),
+        ("jn_d", sp.spherical_jn_d),
+        ("yn_d", sp.spherical_yn_d),
+    ]:
+        with np.errstate(all="ignore"):
+            out[f"{name}_real"] = np.asarray(f(n, x), dtype=float)
+    return out
+
+
 def exp1_edge_inputs():
     """Edge inputs for E1 (#20): pole, both sides of the cut, large |z|, overflow."""
     return np.array(
