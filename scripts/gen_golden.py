@@ -44,6 +44,53 @@ def coord():
     return {"car": car, "car2sph": treams.special.car2sph(car)}
 
 
+def _erfc_points():
+    """Complex points for erfc/wofz: all quadrants, |z| in [1e-8, 30], plus edges.
+
+    Points where |Im(z)^2 - Re(z)^2| > 650 are dropped (the values overflow or
+    underflow, and scipy's overflow threshold is not part of the contract).
+    """
+    rng = np.random.default_rng(19)
+    n = 1000
+    z = 10 ** rng.uniform(-8, 1.5, n) * np.exp(1j * rng.uniform(-np.pi, np.pi, n))
+    z = z[np.abs(z.imag**2 - z.real**2) < 650]
+    axis = np.array([0.0, 1e-8, 0.3, 1.0, 2.0, 5.5, 8.0, 12.0, 25.0])
+    axis = np.concatenate([axis, -axis])
+    edges = np.concatenate(
+        [
+            axis + 0j,
+            axis - 0j,  # lower side of the real axis (signed zero)
+            1j * axis,
+            -0.0 + 1j * axis,
+            [7.9 + 0.01j, 8.1 + 0.01j, 3 + 0.049j, 3 + 0.051j, 1e-3 + 1e-4j],
+        ]
+    )
+    return np.concatenate([z, edges])
+
+
+@generator
+def erfc():
+    from scipy import special as sc
+
+    z = _erfc_points()
+    x = np.concatenate([np.linspace(-6, 26, 65), [0.0, -0.0, 1e-8]])
+    # treams' only use of erfc(sqrt(z)): incgamma(1/2, z), _integrals.pyx:49;
+    # includes both sides of the branch cut on the negative real axis
+    zi = np.array(
+        [4, 0.5, 1 + 1j, 1 - 1j, -1 - 1j, -1 + 1j, -4 + 0j, complex(-4, -0.0), 3j]
+    )
+    return {
+        "z": z,
+        "erfc": sc.erfc(z),
+        "wofz": sc.wofz(z),
+        "x": x,
+        "erfc_real": sc.erfc(x),
+        "wofz_real": sc.wofz(x),
+        "incgamma_z": zi,
+        "incgamma_half": treams.special.incgamma(0.5, zi),
+    }
+
+
 def _csqrt_edge_inputs():
     """Complex edge grid: signed zeros, branch cut, huge/tiny moduli, inf, nan.
 
