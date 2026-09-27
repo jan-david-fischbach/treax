@@ -54,7 +54,7 @@ TOLERANCES: dict[str, Tol] = {
     # layer 0: elementwise, closed forms or short recurrences
     "special": Tol(RTOL_TIGHT, ATOL_ZERO),
     # erfc/wofz (#19): 1e-15 against mpmath; scipy/treams itself is good to 4e-14
-    # for |z| <= 30 (it loses up to 7e-11 near the diagonals at |z| ~ 1e3, D12)
+    # for |z| <= 30 (it loses up to 7e-11 near the diagonals at |z| ~ 1e3, D16)
     "special.erf": Tol(RTOL_TIGHT, ATOL_ZERO),
     # order recurrences (Bessel, Legendre, incgamma tables) lose digits with order;
     # treams' own tests use 1e-9

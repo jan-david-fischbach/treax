@@ -1,14 +1,23 @@
 """Miscellaneous helpers (port of treams/special/_misc.pyx).
 
-Issue: E2.1 (misc helpers). ``minusonepow`` is implemented as the bootstrap example
-kernel. ``safe_where`` and ``safe_div`` implement the double-where policy of ADR-004
-(issue E1.3). The remaining helpers (``ipow``, log-space factorial ratios, ``csqrt``)
-are part of E2.1.
+Issue #18 [2.1]. ``minusonepow`` and ``ipow`` port the integer helpers of
+``_misc.pyx``; ``factorial_ratio_sqrt`` is the ``exp(0.5 * (lgamma(.) - lgamma(.)))``
+normalisation used throughout ``_waves.pyx``; ``csqrt`` is C99 ``csqrt`` (which treams
+calls through the fused ``sqrt`` for complex arguments) with its branch semantics.
+``safe_where`` and ``safe_div`` implement the double-where policy of ADR-004.
+
+treams declares these helpers ``cdef`` only (``_misc.pxd``), so they have no Python
+API; the tests compare with the C library through NumPy/``math`` and mpmath, and with
+``treams.special.sph_harm``, which uses ``lgamma``, ``csqrt`` and ``minusonepow``
+(``_waves.pyx:40-75``).
 """
 
 from collections.abc import Callable
 
+import jax
 import jax.numpy as jnp
+import numpy as np
+from jax.scipy.special import gammaln
 from jax.typing import ArrayLike
 
 
@@ -85,3 +94,150 @@ def safe_div(a: ArrayLike, b: ArrayLike, fallback: ArrayLike = 0.0) -> jnp.ndarr
     nonzero = b != 0
     b_safe = jnp.where(nonzero, b, jnp.ones((), dtype=b.dtype))
     return jnp.where(nonzero, a / b_safe, fallback)
+
+
+def ipow(base: ArrayLike, exponent: ArrayLike) -> jnp.ndarray:
+    """Compute ``base ** exponent`` for integers with a non-negative exponent.
+
+    Port of ``treams.special._misc.ipow`` (_misc.pyx:87-99), exponentiation by
+    squaring. Integer overflow wraps around like C ``long`` (two's complement, int64
+    with x64 enabled). Unlike ``jnp.power``, which returns garbage for negative integer
+    exponents, a negative exponent is invalid input (ADR-004): a concrete one raises
+    ``ValueError`` like treams, a traced one gives 0 (an integer result has no NaN).
+
+    Args:
+        base: Integer array.
+        exponent: Integer array, ``>= 0``. Broadcasts with ``base``.
+
+    Returns:
+        Integer array with the broadcast shape and dtype of the arguments.
+
+    Raises:
+        ValueError: If ``exponent`` is concrete and has a negative entry.
+    """
+    if not isinstance(exponent, jax.core.Tracer) and np.any(np.asarray(exponent) < 0):
+        raise ValueError("negative exponent")
+    base = jnp.asarray(base)
+    exponent = jnp.asarray(exponent)
+    valid = exponent >= 0
+    res = jnp.power(base, jnp.where(valid, exponent, 0))
+    return jnp.where(valid, res, jnp.zeros((), res.dtype))
+
+
+def factorial_ratio_sqrt(a: ArrayLike, b: ArrayLike) -> jnp.ndarray:
+    """Compute ``sqrt(a! / b!)`` in log space, elementwise.
+
+    This is the normalisation ``exp(0.5 * (lgamma(a + 1) - lgamma(b + 1)))`` of
+    treams' spherical harmonics and vector waves, for example with ``a = l - m`` and
+    ``b = l + m`` in ``csph_harm`` (_waves.pyx:72), ``vsh_*`` (_waves.pyx:168, 185)
+    and ``_tl_vsw_helper`` (_waves.pyx:451). Like treams it goes through the
+    log-gamma function, so it does not overflow for large orders; the relative error
+    grows like ``eps * |lgamma(b + 1)|`` (about 1e-13 at order 200, as in treams).
+
+    ``a`` and ``b`` may be non-integer (``a! = Gamma(a + 1)``). At the poles of the
+    gamma function (negative integer ``a`` or ``b``) the result follows the libc
+    formula: ``inf`` for a pole in ``a``, 0 for a pole in ``b``, NaN for both.
+
+    Args:
+        a: Numerator argument (integer or real array).
+        b: Denominator argument, broadcasts with ``a``.
+
+    Returns:
+        Real array (float64 for integer input) with the broadcast shape.
+    """
+    dtype = jnp.result_type(a, b, 1.0)
+    a = jnp.asarray(a, dtype)
+    b = jnp.asarray(b, dtype)
+    return jnp.exp(0.5 * (gammaln(a + 1) - gammaln(b + 1)))
+
+
+@jax.custom_jvp
+def _csqrt(z: jnp.ndarray) -> jnp.ndarray:
+    x = jnp.real(z)
+    y = jnp.imag(z)
+    rdtype = x.dtype
+    finfo = jnp.finfo(rdtype)
+    zero = jnp.zeros((), rdtype)
+    inf = jnp.array(jnp.inf, rdtype)
+    ax = jnp.abs(x)
+    ay = jnp.abs(y)
+    m = jnp.maximum(ax, ay)
+
+    # Rescale by an even power of two to avoid overflow in hypot(x, y) + |x| and
+    # underflow (XLA flushes subnormals) in 0.5 * (hypot + |x|).
+    shift = 2 * ((finfo.nmant + 3) // 2)
+    big = m > finfo.max / 4
+    small = m < finfo.tiny * 2.0**shift
+    scale = jnp.where(big, 0.25, jnp.where(small, 2.0**shift, 1.0)).astype(rdtype)
+    unscale = jnp.where(big, 2.0, jnp.where(small, 2.0 ** (-shift // 2), 1.0))
+    unscale = unscale.astype(rdtype)
+    xs = x * scale
+    ys = y * scale
+    d = jnp.hypot(xs, ys)
+    # x > 0: t = sqrt((d + x) / 2) is the real part; x <= 0: t is |imag part|.
+    # Both avoid the cancellation of d - |x|.
+    t = jnp.sqrt(0.5 * (d + jnp.abs(xs)))
+    t_safe = jnp.where(t == 0, jnp.ones((), rdtype), t)
+    u = jnp.abs(0.5 * ys / t_safe)
+    u = jnp.where(x == 0, t, u)  # exact symmetry on the imaginary axis
+    pos = x > 0
+    re = jnp.where(pos, t, u) * unscale
+    im = jnp.copysign(jnp.where(pos, u, t) * unscale, y)
+
+    # C99 Annex G special values (glibc csqrt), in increasing priority.
+    nan = jnp.array(jnp.nan, rdtype)
+    finite_y = jnp.isfinite(y)
+    re = jnp.where(jnp.isnan(x) | jnp.isnan(y), nan, re)
+    im = jnp.where(jnp.isnan(x) | jnp.isnan(y), nan, im)
+    # x = +inf: (inf, +-0) for finite y, (inf, nan) for nan y
+    re = jnp.where(x == inf, inf, re)
+    im = jnp.where(x == inf, jnp.where(finite_y, jnp.copysign(zero, y), nan), im)
+    # x = -inf: (+0, +-inf) for finite y, (nan, +-inf) for nan y
+    re = jnp.where(x == -inf, jnp.where(finite_y, zero, nan), re)
+    im = jnp.where(x == -inf, jnp.copysign(inf, y), im)
+    # y = +-inf: (inf, +-inf) for any x, including nan
+    re = jnp.where(jnp.isinf(y), inf, re)
+    im = jnp.where(jnp.isinf(y), y, im)
+    # z = 0: (+0, y)
+    origin = (x == 0) & (y == 0)
+    re = jnp.where(origin, zero, re)
+    im = jnp.where(origin, y, im)
+    return jax.lax.complex(re, im)
+
+
+@_csqrt.defjvp
+def _csqrt_jvp(primals, tangents):
+    (z,) = primals
+    (dz,) = tangents
+    w = _csqrt(z)
+    return w, dz / (2 * w)
+
+
+def csqrt(z: ArrayLike) -> jnp.ndarray:
+    """Principal complex square root with the branch semantics of C99 ``csqrt``.
+
+    treams evaluates complex square roots with C ``csqrt`` (the fused ``sqrt`` of
+    _misc.pyx:55-60, and directly in, for example, ``clpmv`` (_waves.pyx:43) and
+    ``vcw_*`` (_waves.pyx:339)). The branch cut is the negative real axis and the
+    sign of a zero imaginary part selects the side: ``csqrt(-4 + 0j) = 2j`` but
+    ``csqrt(-4 - 0j) = -2j``. ``jnp.sqrt`` ignores the sign of the zero (it returns
+    ``2j`` for both), so treax uses this function wherever treams calls ``csqrt``.
+    The real part is always ``>= +0`` and ``csqrt(conj(z)) == conj(csqrt(z))``,
+    including infinities and NaNs (C99 Annex G). The result agrees with glibc's
+    ``csqrt`` to 2 ulp; subnormal inputs and outputs are flushed to zero by XLA.
+
+    Real input is promoted to complex with a ``+0`` imaginary part, so
+    ``csqrt(-4.0) = 2j``. For treams' real-typed ``sqrt`` (NaN for negative
+    arguments) use ``jnp.sqrt``.
+
+    The derivative is ``1 / (2 csqrt(z))`` (``custom_jvp``); it is infinite at 0.
+
+    Args:
+        z: Real or complex array.
+
+    Returns:
+        Complex array with the shape of ``z`` (complex128 for float64 input).
+    """
+    z = jnp.asarray(z)
+    z = z.astype(jnp.result_type(z, 1j))
+    return _csqrt(z)

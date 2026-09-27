@@ -83,10 +83,10 @@ class TestGolden:
 
     def test_incgamma_half(self):
         # treams: incgamma(1/2, z) = sqrt(pi) erfc(sqrt(z)) (_integrals.pyx:49). The
-        # square root is taken on the host: jnp.sqrt ignores the sign of -0j on the
-        # branch cut (NumPy and treams do not), which is csqrt's job (#18), not erfc's.
+        # branch cut on the negative real axis (-4 +- 0j) comes from the square root:
+        # csqrt keeps the sign of -0j, jnp.sqrt does not (D13).
         g = load_golden("erfc")
-        out = np.sqrt(np.pi) * special.erfc(np.sqrt(g["incgamma_z"]))
+        out = np.sqrt(np.pi) * special.erfc(special.csqrt(g["incgamma_z"]))
         assert_allclose_c(out, g["incgamma_half"], **TOL)
 
 
@@ -101,7 +101,7 @@ class TestOracle:
 
     def test_incgamma_half(self, treams):
         z = _in_range(_polar(500, -3, 2.5, seed=2))
-        out = np.sqrt(np.pi) * special.erfc(np.sqrt(z))
+        out = np.sqrt(np.pi) * special.erfc(special.csqrt(z))
         assert_allclose_c(out, treams.special.incgamma(0.5, z), **TOL)
 
     @given(tst.complex_arrays())
@@ -109,13 +109,13 @@ class TestOracle:
         from scipy import special as sc
 
         z = _in_range(z)
-        # the diagonal region |z| >~ 30 is where scipy itself loses digits (D12)
+        # the diagonal region |z| >~ 30 is where scipy itself loses digits (D16)
         z = _padded(z[np.abs(z) < 30])
         assert_allclose_c(_erfc_jit(z), sc.erfc(z), **TOL)
         assert_allclose_c(_wofz_jit(z), sc.wofz(z), **TOL)
 
     def test_more_accurate_than_scipy_on_diagonal(self):
-        """D12: scipy loses ~1e-11 near |x| = |y| at |z| ~ 1e3; treax does not."""
+        """D16: scipy loses ~1e-11 near |x| = |y| at |z| ~ 1e3; treax does not."""
         from scipy import special as sc
 
         z = np.array([707.1 - 707.1j, -707.1 - 707.1j, 1000 + 999.9j, 600 + 599.5j])

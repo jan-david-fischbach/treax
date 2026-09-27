@@ -47,6 +47,21 @@ def _scipy_wofz(z):
     return sc.wofz(z)
 
 
+def _complex_args(k, n):
+    """`k` batches of `n` complex arguments, |z| log-uniform in [1e-2, 1e2], all
+    quadrants, so every branch of exp1 (series, continued fraction, asymptotic) is hit.
+    """
+    rng = np.random.default_rng(0)
+    r = np.exp(rng.uniform(np.log(1e-2), np.log(1e2), (k, n)))
+    return (r * np.exp(1j * rng.uniform(-np.pi, np.pi, (k, n))),)
+
+
+def _treams_exp1(z):
+    import treams
+
+    return treams.special.incgamma(0, z)  # scipy exp1 (_integrals.pyx:45)
+
+
 def _evals(k, n):
     return k * n  # one coordinate transform per point
 
@@ -91,4 +106,38 @@ CASES = [
         quick_grid=_QUICK,
         evals=_evals,
     ),
+    Case(
+        name="special.exp1",
+        make_inputs=_complex_args,
+        treax_fn=special.exp1,
+        treams_fn=_treams_exp1,
+        grid=_GRID,
+        quick_grid=_QUICK,
+        evals=_evals,
+    ),
 ]
+
+
+def _complex_points(k, n):
+    """`k` batches of `n` random complex numbers, shape (k, n)."""
+    rng = np.random.default_rng(0)
+    return (rng.normal(size=(k, n)) + 1j * rng.normal(size=(k, n)),)
+
+
+def _c_csqrt(z):
+    # treams calls C csqrt, which numpy.sqrt wraps; there is no Python-level treams
+    # function for it (special/_misc.pyx is cdef only)
+    return np.sqrt(z)
+
+
+CASES.append(
+    Case(
+        name="special.csqrt",
+        make_inputs=_complex_points,
+        treax_fn=special.csqrt,
+        treams_fn=_c_csqrt,
+        grid=_GRID,
+        quick_grid=_QUICK,
+        evals=_evals,
+    )
+)

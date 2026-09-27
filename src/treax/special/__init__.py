@@ -15,11 +15,23 @@ Conventions (ADR-001):
 
 from treax.special._coord import car2sph, sph2car
 from treax.special._erf import erfc, wofz
-from treax.special._misc import minusonepow, safe_div, safe_where
+from treax.special._expint import exp1
+from treax.special._misc import (
+    csqrt,
+    factorial_ratio_sqrt,
+    ipow,
+    minusonepow,
+    safe_div,
+    safe_where,
+)
 
 __all__ = [
     "car2sph",
+    "csqrt",
     "erfc",
+    "exp1",
+    "factorial_ratio_sqrt",
+    "ipow",
     "minusonepow",
     "safe_div",
     "safe_where",
