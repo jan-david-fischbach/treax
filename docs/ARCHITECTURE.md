@@ -40,7 +40,7 @@ Dependencies point strictly downwards. Lower layers never import higher ones.
 Static quantities are computed once on the host (cache keyed by `lmax` etc.) and closed over
 or passed as `equinox.field(static=True)`. They must never be JAX tracers.
 
-### 3. Order tables (ADR-002, pending spike E1.1)
+### 3. Order tables (ADR-002, decided)
 
 Functions whose cost depends on an integer order (Bessel, Legendre, incgamma, intkambe,
 Wigner-d) are implemented as tables. `f_table(nmax, z)` returns `(*z.shape, nmax + 1)` by a
