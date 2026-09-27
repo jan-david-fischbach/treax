@@ -84,8 +84,9 @@ from the table.
   **static** cube `[-N, N]^d`, evaluated for all `(l, m)` and all `K` at once.
 * `N` is a static, hashable argument (`nshells`). If it is not given, a cheap host
   pre-pass (Gaussian-decay bound per shell, no special functions) picks it from concrete
-  `k`, rounded up to a small bucket set and capped at treams' limits. If `k` is traced,
-  the fallback is treams' maximal cube.
+  `k`, rounded up to a small bucket set. It may exceed treams' limits (199/19/9 shells;
+  treams' 3d cap is too small at k a > ~25) up to a hard limit. If `k` is traced, the
+  fallback is treams' maximal cube.
 * 3d sums and the `2 lmax` sums of translation coefficients run over shell blocks with a
   `lax.scan` over a static number of blocks (reverse-mode safe) to bound memory. No
   `lax.while_loop`: it breaks reverse-mode gradients.

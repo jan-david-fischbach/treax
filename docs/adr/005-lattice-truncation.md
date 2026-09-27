@@ -25,16 +25,37 @@ Spike E1.4 prototyped `realsumcw2d` and `recsumcw2d` for all `l in [-10, 10]` an
 | `recsumcw2d`, k in [0.3, 30] | 58 ms / 52 MiB | 57 ms / 42 MiB (N=17) | 100 ms / 5.3 MiB |
 | `realsumcw2d` (surrogate intkambe), k in [0.3, 30] | 36 ms / 52 MiB | 7.0 ms / 7.7 MiB (N=7) | 21 ms / 5.3 MiB |
 | reverse mode w.r.t. k, kpar | yes (FD agreement 1e-6 to 1e-10) | yes (same) | **no** (`ValueError`) |
-| 3d spherical, surrogate summand, M = 121 | 1.37 GB, 0.55 s | 146 MB, 49 ms (N=4); 981 MB, 0.37 s (N=8) | 389 MB, 0.76 s (all 10 shells) |
+| 3d spherical, surrogate summand, M = 121 (real summand: see below) | 1.37 GB, 0.55 s | 146 MB, 49 ms (N=4); 981 MB, 0.37 s (N=8) | 389 MB, 0.76 s (all 10 shells) |
 
 treams itself takes 0.32-0.46 s (rec) and 27-34 s (real) for the same K = 100 x 21
 values.
+
+A follow-up run (`esum_nd.py`, `accuracy_nd.py`, `edge.py`, `cost3d.py`) added treams'
+`realsumcw1d`/`recsumcw1d` and `realsumsw3d`/`recsumsw3d` with the real summands, the
+ADR's own kernel (s) (static cube in blocks, `lax.scan` + `jax.checkpoint`) and the
+bucket rounding (b'):
+
+| | (a) cube | (b) pre-pass | (b') bucketed | (c) while_loop | (s) scan |
+|---|---|---|---|---|---|
+| 1d cw accuracy vs treams, k in [0.3, 30] (real / rec) | 0 / <= 3.0e-13 | 0 / <= 3.0e-13 | 0 / <= 3.0e-13 | 3.9e-16 / <= 2.4e-13 | 0 / <= 2.5e-13 |
+| 3d sw accuracy vs treams, k in [0.3, 10] | <= 3.8e-15 | <= 4.1e-15 | <= 3.8e-15 | <= 5.7e-15 | <= 1.1e-14 |
+| Wood anomaly (beta = 1), rec 1d/2d/3d | <= 7.0e-15 | <= 7.2e-15 | - | <= 6.9e-15 | - |
+| 3d `recsumsw3d`, real summand, K = 100, k in [0.3, 10]: time / compiled memory | 2.6 s / 1.62 GB (N = 9) | as (b') (N = 7) | 1.85 s / 1.16 GB (N = 8) | 5.0 s / 470 MB | 1.79 s / 75 MB (N = 8, 16 blocks) |
+| 3d rec, reverse mode, K = 8: time / compiled memory | 6.7 s / 8.0 GB (N = 8) | same | same | fails | 7.3 s / 1.07 GB (8 blocks) |
+
+(1d rec errors of 1e-13 are the same for the 199-shell cube, so they come from the
+evaluation of the `_reccw1d` n-sum, not from truncation.) Two findings change details
+of the decision below: treams' 3d cap of 9 shells is too small for the reciprocal sum
+from k a ~ 25 (at k a = 30 treams is off by 7.5e-7 relative; 16 shells are needed), and
+the original bucket set, which stopped at 16, jumps to 199 in 1d. Details:
+[`docs/benchmarks/e1.4.md`](../benchmarks/e1.4.md#1d-and-3d-with-the-real-summands).
 
 ## Options
 (a) **Fixed maximal cube plus mask.** Simple and differentiable, but it always pays for
     treams' worst case: 1521 points in 2d, 6859 in 3d. Compiled memory scales as
     `K * P * M * 16 B`: 52 MiB for 2d cylindrical, 1.37 GB for 3d spherical at
-    lmax = 10 (measured with a surrogate summand), ~5 GB for the `2 lmax = 20` sums
+    lmax = 10 (surrogate summand; 1.62 GB with the real `recsumsw3d` summand), ~5 GB
+    for the `2 lmax = 20` sums
     that translation coefficients need (estimate: x 441/121). Rejected as the default,
     kept as the fallback when k is not concrete.
 (b) **Host pre-pass, then a static N.** A cheap log-bound of the largest summand on
@@ -65,15 +86,29 @@ cube `[-N, N]^d`.**
    it from concrete `k`. If `k` is a tracer (inside the user's `jit`/`grad` over k),
    the pre-pass cannot run: use treams' maximum (option (a)) and document that users
    should pass `nshells` (or call the pre-pass outside `jit`) for speed.
-2. N is rounded up to a small bucket set (`{2, 3, 4, 6, 8, 12, 16, max}`) so the number
-   of distinct compilations stays small; it is capped at treams' limits
-   (199/19/9). Near the cap, treax is at least as accurate as treams (it sums
-   whole shells for every (k, l) instead of stopping early per element).
+2. N is rounded up to a small bucket set (`{2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96,
+   128, cap}`; the spike's first set stopped at 16, which in 1d jumps to 199) so the
+   number of distinct compilations stays small: measured 3-5 per sum over 200 random k
+   batches, at most 1.73x the points of the unrounded N and no loss of accuracy. treams'
+   limits (199/19/9) are the fallback of (a), but the pre-pass is **not** capped at them:
+   in 3d the reciprocal sum needs 16 shells at k a = 30, where treams' 9 shells give a
+   relative error of 7.5e-7. The pre-pass may go up to a hard limit (proposal: 199/39/24
+   shells) and treax is then more accurate than treams; this goes into
+   `docs/treams_discrepancies.md`. Near the treams cap, treax is at least as accurate as
+   treams (it sums whole shells for every (k, l) instead of stopping early per element).
 3. For 3d and for the `2 lmax` sums of the translation coefficients, the static sum is
    evaluated in shell blocks with `lax.scan` over a **static** number of blocks
    (reverse-mode safe, `jax.checkpoint` on the block body) so memory is
    `O(K * block * M)` instead of `O(K * P * M)`; 1d and 2d cylindrical sums use a single
    block. Large K is chunked with `lax.map(batch_size=...)` as in ARCHITECTURE §1.
+   Prototyped in the spike (blocks of equal size of the shell-sorted cube, the last one
+   padded and masked): same result as the unblocked cube (<= 1.1e-14 vs treams),
+   same run time, compiled memory divided by the number of blocks (3d rec, K = 100:
+   1164 MB -> 75 MB with 16 blocks), and reverse mode works (gradient equal to the
+   cube's to 4e-15, 1.4e-10 vs finite differences) at 1/8 of the cube's gradient
+   memory. Blocks matter even more for gradients than for the forward pass: the
+   unblocked 3d gradient needs 8 GB at K = 8. The 2d spherical sums should also use
+   blocks.
 4. `eta = 0` reproduces treams' automatic choice (`_esum.pyx:41-56`); it is computed
    from `k` in JAX (differentiable) and also used by the pre-pass on the host.
 5. Differences to treams are documented, not bugs: treams stops per (k, l) at an
@@ -93,6 +128,10 @@ cube `[-N, N]^d`.**
   grid like the callbacks. The spike's
   `custom_jvp` rules are reusable: `dI_n/dx = -x I_{n+2}`,
   `dI_n/deta = -eta^n exp(-x^2 eta^2/2 + 1/(2 eta^2))`, `dGamma(0,z)/dz = -e^{-z}/z`.
-- treams' 3d cap of 9 shells is likely too small for the reciprocal sum at large
-  `k * a` (the 2d reciprocal sum needed 16 shells at k a = 30). Not verified in 3d;
-  the treams-compatible cap stays, and a follow-up should check it.
+- treams' 3d cap of 9 shells is too small for the reciprocal sum at large `k * a`
+  (verified: 7.5e-7 relative error at k a = 30, exact to 1e-15 up to k a = 20). treax
+  lets the pre-pass exceed it (decision 2); tests against treams at large k a in 3d
+  must use k a <= 20 or compare with a treax reference with more shells.
+- Not measured: treams' `_shift` variants of the 1d sums (off-axis shift), the 2d
+  spherical sums with the real summand, and `lmax > 10`. They use the same point sets
+  and kernels, so they are not expected to change the decision.
