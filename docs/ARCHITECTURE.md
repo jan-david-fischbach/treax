@@ -76,10 +76,15 @@ from the table.
    runs in CI.
 2. **Live oracle** (`@pytest.mark.oracle`): run against the installed treams, with random
    and edge inputs.
-3. **mpmath** high-precision references for special functions in regions where treams or
-   scipy are themselves inaccurate.
-4. **Transformation variants**: jit/no-jit (`chex.variants`), `vmap` equals broadcasting,
-   the leading `K` axis equals a loop over `k`, and `grad` is finite (with `check_grads`
-   where differentiable).
+3. **mpmath** high-precision references (`treax.testing.mp_reference`, cached in
+   `tests/golden/mp_*.npz`) for special functions in regions where treams or scipy are
+   themselves inaccurate, plus hypothesis strategies for the delicate regions
+   (`treax.testing.strategies`).
+4. **Transformation variants** (`treax.testing.check_transformations`): jit/no-jit,
+   `vmap` equals broadcasting, the leading `K` axis equals a loop over `k`, and `grad` is
+   finite (optionally with `check_grads`).
+
+Golden files stay below 1 MB each; `scripts/gen_golden.py --check` detects drift
+against the installed treams. Details: CONTRIBUTING.md, "Writing a kernel test".
 5. **Benchmarks** (`benchmarks/`): every kernel issue adds a case, including a treams
    baseline.
