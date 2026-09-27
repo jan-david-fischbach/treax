@@ -1,8 +1,23 @@
 import importlib.util
+import os
 
 import pytest
+from hypothesis import HealthCheck, settings
 
 import treax  # noqa: F401  (enables x64 before any test runs)
+
+# Hypothesis profiles. JIT compilation makes the first example slow, so there is no
+# deadline. Select with HYPOTHESIS_PROFILE=thorough for a longer local search.
+settings.register_profile(
+    "treax",
+    deadline=None,
+    max_examples=50,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+settings.register_profile(
+    "thorough", parent=settings.get_profile("treax"), max_examples=1000
+)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "treax"))
 
 
 def pytest_addoption(parser):
@@ -39,7 +54,10 @@ def treams():
 
 @pytest.fixture(scope="session")
 def mpmath():
-    """mpmath with 30 digits for high-precision special-function references."""
+    """mpmath with 30 digits for high-precision special-function references.
+
+    For arrays prefer ``treax.testing.mp_reference`` (vectorised, cached).
+    """
     mp = pytest.importorskip("mpmath")
     mp.mp.dps = 30
     return mp
