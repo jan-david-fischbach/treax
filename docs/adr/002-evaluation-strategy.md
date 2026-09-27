@@ -87,3 +87,29 @@ Stable directions:
 - #28 [2.11]: `custom_jvp` on the table functions (derivative tables from the
   neighbouring orders), not autodiff through the scan.
 - No C++/CUDA build in the package; treax stays a pure-Python wheel.
+
+## Amendment (#22 [2.5], 2026-09-27)
+Validating the spherical Bessel tables against mpmath for complex `z` changed two
+details of the stable directions (the decision, order tables, is unchanged):
+
+- **The region rule for j_n must include `Im z`.** "Upward for |z| > nmax" loses
+  about `nmax^2 |Im z| / |z|^2` natural-log units of accuracy, because `j_n` is
+  minimal along the imaginary direction: at `nmax = 60`, `z = 90 + 38i` the relative
+  error is 4e-3, at `z = 300i` 3e-7. treax uses upward only where
+  `|z| > nmax` **and** `nmax^2 |Im z| <= 3 |z|^2`, and Miller elsewhere with the static
+  start order **`3 nmax + 30`** (`2 nmax + 30` is too short for the larger Miller
+  region: 3e-13 at `|z| = 150`). Max relative error against mpmath for
+  `nmax in {1, 3, 10, 20, 40, 60}`, `|z| <= 1e3`: <= 9.2e-15 (near zeros of `j_n`
+  <= 1e-14 of `|h1| + |h2|`).
+- **Only the decaying Hankel function may be recurred upward.** For `Im z > 0` the
+  growing one (`h2 ~ e^{-iz}`, likewise `y_n`) behaves like `j_n` and its upward
+  recurrence is unstable (1e16 relative error at `z = 13 + 41i`). treax recurs
+  `h_s` (`h1` for `Im z >= 0`, `h2` otherwise) upward and derives
+  `h_b = 2 j - h_s` and `y = -i sign(Im z) (h_s - j)`, which do not cancel. The
+  same holds for the cylindrical `H_m` (#23).
+
+The shared machinery (upward scan, Miller ratios with a static start order,
+normalisation) is in `treax.special._recurrence`. Performance on CPU (i7-8700):
+1e7-2e7 table entries/s, 7-37x treams (`docs/benchmarks/2.5.md`); lower than the
+spike's 1e8 because every element runs both the Miller and the upward scans and the
+Hankel functions also need `j_n`.
