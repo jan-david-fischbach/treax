@@ -5,9 +5,6 @@ treams (oracle), mpmath (40 digits, cached) and treams' own unit tests
 (tests/unit/test_special.py, TestSphericalJn ... TestSphericalHankel2D).
 """
 
-import sys
-from pathlib import Path
-
 import chex
 import jax
 import jax.numpy as jnp
@@ -24,9 +21,6 @@ from treax.testing import (
     mp_reference,
     tol,
 )
-
-# the golden generator owns the input set, so tests and golden data stay in sync
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 NMAX_MP = 60
 TABLES = {
@@ -96,9 +90,8 @@ def sph_bessel_mp(n, z):
 
 
 def _mp_inputs():
-    from gen_golden import bessel_sph_inputs
-
-    z = bessel_sph_inputs()
+    # same arguments as the golden data (scripts/gen_golden.py: bessel_sph_inputs)
+    z = load_golden("bessel_sph")["z"]
     # a few large |Im z| and the regression points of the region rule (#22)
     extra = np.array([90 + 38j, 13 + 41j, 150 + 150j, 300j, 60.5 + 50j, 700 - 300j])
     return np.concatenate([z, extra])
