@@ -4,26 +4,25 @@ on:
     types: [closed]
 
 permissions:
+  contents: read
   issues: write
+
+concurrency:
+  group: unblock
+  cancel-in-progress: false
 
 jobs:
   unblock:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/unblock.py
+          sparse-checkout-cone-mode: false
+      # The same logic runs locally: python scripts/unblock.py <closed issue> [--dry-run]
       - name: Relabel issues whose blockers are all closed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
           CLOSED: ${{ github.event.issue.number }}
-        run: |
-          set -euo pipefail
-          # issues blocked by the closed one (issue dependencies API)
-          blocking=$(gh api "repos/$REPO/issues/$CLOSED/dependencies/blocking" --jq '.[].number' || true)
-          for n in $blocking; do
-            open=$(gh api "repos/$REPO/issues/$n/dependencies/blocked_by" --jq '[.[] | select(.state=="open")] | length')
-            state=$(gh api "repos/$REPO/issues/$n" --jq .state)
-            if [ "$open" = "0" ] && [ "$state" = "open" ]; then
-              gh issue edit "$n" --repo "$REPO" --add-label status:ready --remove-label status:blocked || true
-              gh issue comment "$n" --repo "$REPO" --body "All blockers are closed (last: #$CLOSED). This issue is now \`status:ready\`."
-            fi
-          done
+        run: python3 scripts/unblock.py "$CLOSED" --repo "$GITHUB_REPOSITORY"

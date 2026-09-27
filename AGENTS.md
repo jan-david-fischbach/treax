@@ -69,6 +69,7 @@ uv run pytest --runslow                # include slow tests
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/gen_golden.py [name]           # regenerate golden data
 uv run python benchmarks/run.py --quick [--filter x] # benchmarks
+python scripts/unblock.py <closed issue> [--dry-run] # relabel unblocked issues (gh CLI)
 ```
 
 If `VIRTUAL_ENV` points at another project, prefix uv commands with `env -u VIRTUAL_ENV`.

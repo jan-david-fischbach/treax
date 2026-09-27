@@ -3,18 +3,38 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
-      - run: uvx ruff check .
-      - run: uvx ruff format --check .
+        with:
+          enable-cache: true
+          cache-suffix: lint
+      # Use the ruff version pinned in uv.lock (same as `uv run ruff` locally)
+      # without installing the whole dev environment.
+      - name: Resolve locked ruff version
+        run: |
+          ruff=$(uv export --locked --extra dev --no-hashes --no-emit-project | grep '^ruff==')
+          echo "RUFF=$ruff" >> "$GITHUB_ENV"
+      - run: uvx "$RUFF" check --output-format=github .
+      - run: uvx "$RUFF" format --check .
 
   test:
+    name: test (py${{ matrix.python }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -22,16 +42,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # hatch-vcs needs tags/history for the version
       - uses: astral-sh/setup-uv@v10.2.0
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
-      - run: uv sync --extra test
-      - run: uv run pytest -n auto
+          cache-suffix: test-py${{ matrix.python }}
+      # Golden data only: treams is not installed, so `oracle` tests auto-skip.
+      - run: uv sync --locked --extra test
+      - run: uv run --no-sync pytest -n auto
 
   oracle:
+    name: oracle (treams, py3.13)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,5 +65,5 @@ jobs:
           python-version: "3.13"
           enable-cache: true
           cache-suffix: oracle
-      - run: uv sync --extra test --extra oracle
-      - run: uv run pytest -m oracle
+      - run: uv sync --locked --extra test --extra oracle
+      - run: uv run --no-sync pytest -n auto -m oracle

@@ -1,5 +1,7 @@
 # treax
 
+[![CI](https://github.com/jan-david-fischbach/treax/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jan-david-fischbach/treax/actions/workflows/ci.yml)
+
 **treax** is a port of [treams](https://github.com/tfp-photonics/treams) (T-matrix
 based electromagnetic scattering) from Cython to [JAX](https://github.com/jax-ml/jax).
 
