@@ -276,6 +276,47 @@ def exp1():
         }
 
 
+@generator
+def legendre():
+    """special/_waves.pyx:30-155: lpmv, sph_harm, pi_fun, tau_fun (#24).
+
+    Tables for l <= 20, m in [-20, 20]; entries with |m| > l are included as treams
+    returns them (0, or NaN for sph_harm, or P_l^{-l}/2 for tau_fun(l, -l-1)).
+    """
+    rng = np.random.default_rng(24)
+    lmax = 20
+    l = np.arange(lmax + 1)[:, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :]
+    x = np.concatenate(
+        [rng.uniform(-1, 1, 12), [0.0, 1.0, -1.0, 1 - 1e-9, -0.5, 1.5, -2.0]]
+    )
+    xc = np.concatenate(
+        [
+            rng.normal(size=12) + 1j * rng.normal(size=12),
+            [1.5 + 0j, complex(1.5, -0.0), -1.3 + 0j, complex(-1.3, -0.0), 0.3 + 0j],
+            [4j, 1 + 0j, -1 + 0j, np.cos(1 + 1j), 1.3 - 3j],
+        ]
+    )
+    theta = np.concatenate([rng.uniform(-1, 4, 10), [0.0, np.pi, 1e-8, np.pi / 2]])
+    phi = rng.uniform(-np.pi, np.pi, theta.size)
+    thetac = np.concatenate([rng.normal(size=10) + 1j * rng.normal(size=10), [4j, 1j]])
+    phic = rng.uniform(-np.pi, np.pi, thetac.size)
+    sp = treams.special
+    out = {"lmax": np.array(lmax), "x": x, "xc": xc, "theta": theta, "phi": phi}
+    out.update(thetac=thetac, phic=phic)
+    with np.errstate(all="ignore"):
+        for tag, arg in [("", x), ("_c", xc)]:
+            a = arg[:, None, None]
+            out["lpmv" + tag] = sp.lpmv(m, l, a)
+            out["pi" + tag] = sp.pi_fun(l, m, a)
+            out["tau" + tag] = sp.tau_fun(l, m, a)
+        out["sph_harm"] = sp.sph_harm(m, l, phi[:, None, None], theta[:, None, None])
+        out["sph_harm_c"] = sp.sph_harm(
+            m, l, phic[:, None, None], thetac[:, None, None]
+        )
+    return out
+
+
 def _serialize(data):
     buf = io.BytesIO()
     np.savez_compressed(buf, **data)
