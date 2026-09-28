@@ -276,6 +276,58 @@ def exp1():
         }
 
 
+#: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
+INCGAMMA_ORDERS_INT = np.arange(-12, 4)
+INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5
+
+
+def _incgamma_points(rng, n, rmin, rmax):
+    r = np.exp(rng.uniform(np.log(rmin), np.log(rmax), n))
+    return r * np.exp(1j * rng.uniform(-np.pi, np.pi, n))
+
+
+@generator
+def incgamma():
+    """treams' incgamma (_integrals.pyx:18) on order tables.
+
+    treams recurses downwards from n = 0 or 1/2, which loses accuracy for |z| > 2
+    (D18). The "small" set (|z| <= 2) is compared at the tight tolerance, the "mid" set
+    (2 < |z| <= 10) at treams' own 1e-9, larger |z| only against mpmath.
+    """
+    rng = np.random.default_rng(21)
+    axis = np.array([0.5, 1.0, 1.9])
+    small = np.concatenate(
+        [
+            _incgamma_points(rng, 200, 1e-3, 2.0),
+            -axis + 0j,  # upper side of the branch cut
+            -axis - 0j,  # lower side
+            axis + 0j,
+            1j * axis,
+            -1j * axis,
+        ]
+    )
+    mid = np.concatenate([_incgamma_points(rng, 150, 2.0, 10.0), [-5 + 0j, -5 - 0j]])
+    x = np.concatenate([np.linspace(-5, 10, 31), [0.0]])  # real dtype (D3)
+    ig = treams.special.incgamma
+    oi, oh = INCGAMMA_ORDERS_INT[None, :], INCGAMMA_ORDERS_HALF[None, :]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return {
+            "orders_int": INCGAMMA_ORDERS_INT,
+            "orders_half": INCGAMMA_ORDERS_HALF,
+            "z_small": small,
+            "int_small": ig(oi, small[:, None]),
+            "half_small": ig(oh, small[:, None]),
+            "z_mid": mid,
+            "int_mid": ig(oi, mid[:, None]),
+            "half_mid": ig(oh, mid[:, None]),
+            "x_real": x,
+            "int_real": ig(oi, x[:, None]),
+            "half_real": ig(oh, x[:, None]),
+            "zero_int": ig(INCGAMMA_ORDERS_INT, 0j),
+            "zero_half": ig(INCGAMMA_ORDERS_HALF, 0j),
+        }
+
+
 def _serialize(data):
     buf = io.BytesIO()
     np.savez_compressed(buf, **data)

@@ -21,7 +21,7 @@ part of the ``(n, z)`` plane. Upwards is stable for ``n <~ |z|`` and downwards f
 ``n <~ -|z|`` or ``n >~ |z|``. Recursing downwards from ``n = 0`` for ``|z| > 1``
 therefore loses up to ``exp(|z| + |Re z|)`` relative. treams is off by up to 1e42 at
 ``n = -100``, ``|z| ~ 100``. Recursing upwards into ``n >> |z|`` loses up to
-``exp(2|z|)`` when ``Re z < 0`` (D17).
+``exp(2|z|)`` when ``Re z < 0`` (D18).
 
 treax evaluates an **order table** (ADR-002) for a static range of orders and chooses
 the stable direction per element:
@@ -241,13 +241,19 @@ def _static_range(nmin, nmax, half):
     return min(int(nmin), 0), max(int(nmax), 0), off
 
 
-def _incgamma_table_impl(lo, hi, half, z):
-    """Table for orders lo..hi (+1/2), lo <= 0 <= hi, complex z (any, incl. 0)."""
-    off = 0.5 if half else 0.0
-    orders = np.arange(lo, hi + 1) + off
+def _incgamma_table_impl(nmin, nmax, half, z):
+    """Orders nmin..nmax (+1/2) for complex z (any, incl. 0).
+
+    The slicing to the requested orders happens here, inside the ``custom_jvp``, so
+    the padding orders of the internal table (which always contains order 0 or 1/2)
+    never enter the derivative. Their pole at ``z = 0`` would otherwise turn a zero
+    cotangent into NaN in reverse mode.
+    """
+    lo, hi, off = _static_range(nmin, nmax, half)
+    orders = np.arange(nmin, nmax + 1) + off
     zero = z == 0
     z_safe = jnp.where(zero, jnp.ones_like(z), z)
-    out = _table_complex(lo, hi, half, z_safe)
+    out = _table_complex(lo, hi, half, z_safe)[..., nmin - lo : nmax - lo + 1]
     at_zero = np.array([math.gamma(a) if a > 0 else np.inf for a in orders])
     return jnp.where(zero[..., None], jnp.asarray(at_zero, dtype=out.dtype), out)
 
@@ -256,11 +262,11 @@ _incgamma_table = jax.custom_jvp(_incgamma_table_impl, nondiff_argnums=(0, 1, 2)
 
 
 @_incgamma_table.defjvp
-def _incgamma_table_jvp(lo, hi, half, primals, tangents):
+def _incgamma_table_jvp(nmin, nmax, half, primals, tangents):
     (z,), (dz,) = primals, tangents
     off = 0.5 if half else 0.0
-    orders = np.arange(lo, hi + 1) + off
-    out = _incgamma_table(lo, hi, half, z)
+    orders = np.arange(nmin, nmax + 1) + off
+    out = _incgamma_table(nmin, nmax, half, z)
     # d/dz Gamma(a, z) = -z^(a-1) e^-z; at z = 0: 0 (a > 1), -1 (a = 1), pole (a < 1)
     zero = z == 0
     z_safe = jnp.where(zero, jnp.ones_like(z), z)
@@ -326,11 +332,11 @@ def incgamma_table(
     _check_order_range(nmin, nmax)
     nmin, nmax = int(nmin), int(nmax)
     half = bool(half)
-    lo, hi, off = _static_range(nmin, nmax, half)
+    off = 0.5 if half else 0.0
     z = jnp.asarray(z)
     real = not jnp.issubdtype(z.dtype, jnp.complexfloating)
     zc = _as_complex(z)
-    out = _incgamma_table(lo, hi, half, zc)[..., nmin - lo : nmax - lo + 1]
+    out = _incgamma_table(nmin, nmax, half, zc)
     if real:
         orders = np.arange(nmin, nmax + 1) + off
         x = jnp.real(zc)
