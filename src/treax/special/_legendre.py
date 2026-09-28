@@ -347,7 +347,7 @@ def sph_harm(m: ArrayLike, l: ArrayLike, phi: ArrayLike, theta: ArrayLike):  # n
     ``0 * inf``). For ``m < -l`` with **real** ``theta`` (scipy) it is also NaN, but
     for **complex** ``theta`` (``csph_harm``) it is 0: ``lgamma(l + m + 1)`` is the
     pole there, giving ``exp(-inf) = 0``, so the ``0 * 0`` from ``clpmv``'s exact zero
-    survives instead of ``0 * inf`` (D19).
+    survives instead of ``0 * inf`` (D20).
 
     Args:
         m: Static integer order(s).
@@ -370,7 +370,7 @@ def sph_harm(m: ArrayLike, l: ArrayLike, phi: ArrayLike, theta: ArrayLike):  # n
     out, ok = _gather(t, lmax, l, m, shape)
     nan = jnp.array(jnp.nan, out.dtype)
     if jnp.issubdtype(theta.dtype, jnp.complexfloating):
-        # D19: m < -l gives 0 (not NaN) for complex theta only.
+        # D20: m < -l gives 0 (not NaN) for complex theta only.
         zero_below = (np.asarray(l) >= 0) & (np.asarray(m) < -np.asarray(l))
         fallback = jnp.where(jnp.asarray(zero_below), jnp.zeros((), out.dtype), nan)
     else:
@@ -407,7 +407,7 @@ def tau_fun(l: ArrayLike, m: ArrayLike, x: ArrayLike) -> jnp.ndarray:  # noqa: E
 
     Returns:
         Array with the broadcast shape; 0 where ``|m| > l`` (treams returns
-        ``P_l^{-l} / 2`` for ``m = -l - 1``, see D18).
+        ``P_l^{-l} / 2`` for ``m = -l - 1``, see D19).
     """
     m = _static_int(m, "m")
     l = _static_int(l, "l")  # noqa: E741

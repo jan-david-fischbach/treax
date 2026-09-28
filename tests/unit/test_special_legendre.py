@@ -124,7 +124,7 @@ class TestOracle:
             for arg in (x, xr):
                 ref = getattr(treams.special, f)(*args, arg)
                 if f == "tau_fun":
-                    ref = np.where(np.abs(m) <= l, ref, 0)  # D18
+                    ref = np.where(np.abs(m) <= l, ref, 0)  # D19
                 rel_close(getattr(special, f)(*args, arg), ref, 1e-9)
         th = rng.normal(size=n) + 1j * rng.normal(size=n)
         ph = rng.uniform(-3, 3, n)
@@ -308,7 +308,7 @@ class TestTreamsUnitValues:
         )
 
     def test_non_integer_orders_raise(self):
-        # treams returns NaN for non-integer l or m (D18): static input raises here
+        # treams returns NaN for non-integer l or m (D6): static input raises here
         for f, args in [
             (special.lpmv, (0, 0.5, 1j)),
             (special.lpmv, (0.5, 1, 1j)),
@@ -340,7 +340,7 @@ class TestEdgeCases:
         assert np.isnan(special.sph_harm(3, 2, 0.1, 0.4 + 0j))
 
     def test_sph_harm_out_of_range_asymmetry(self):
-        # D19: csph_harm's lgamma poles make m > l give NaN but m < -l give 0, for
+        # D20: csph_harm's lgamma poles make m > l give NaN but m < -l give 0, for
         # complex theta only; scipy (real theta) gives NaN on both sides.
         assert np.isnan(special.sph_harm(6, 5, 0.3, 0.7))
         assert np.isnan(special.sph_harm(-6, 5, 0.3, 0.7))

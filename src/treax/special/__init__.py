@@ -34,6 +34,7 @@ from treax.special._bessel_sph import (
 from treax.special._coord import car2sph, sph2car
 from treax.special._erf import erfc, wofz
 from treax.special._expint import exp1
+from treax.special._integrals import incgamma, incgamma_table
 from treax.special._legendre import (
     lpmv,
     lpmv_table,
@@ -59,6 +60,8 @@ __all__ = [
     "erfc",
     "exp1",
     "factorial_ratio_sqrt",
+    "incgamma",
+    "incgamma_table",
     "ipow",
     "lpmv",
     "lpmv_table",
