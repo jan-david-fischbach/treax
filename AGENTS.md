@@ -90,6 +90,29 @@ well: `uv tool install pre-commit && pre-commit install`. Do not commit with `--
 If `VIRTUAL_ENV` points at another project, prefix uv commands with `env -u VIRTUAL_ENV`.
 Run long commands with a `timeout`. The first `uv sync` downloads jaxlib (~90 MB).
 
+**Run only the relevant tests locally.** While iterating, run a single test
+(`timeout 600 uv run pytest tests/unit/test_<module>.py -x -k <name>`), and before
+pushing run your own test file(s). Do not run the full suite locally; CI runs it on every
+push. Always wrap test runs in `timeout`, and use `--durations=10` to find slow tests.
+If a single test file needs more than a few minutes, the usual cause is XLA compile time
+(for example a large unrolled `fori_loop`, or a no-jit call that recompiles for every
+shape). Fix the compile cost; do not wait it out.
+
+## Multi-agent workflow
+
+When a coordinator agent hands issues to worker agents:
+
+- **One fresh worker per task.** Give each new issue to a newly spawned worker, not to a
+  worker that is resumed with the previous task's context. That context wastes tokens and
+  the worker carries stale assumptions into the new task. If a worker has to stop in the
+  middle of an issue, it commits its WIP and posts a handoff comment on the issue (findings,
+  decisions, next steps). The next worker starts from that comment.
+- A worker resumed for the *same* task (after an interruption, or to fix CI) keeps its
+  context.
+- Each worker uses its own git worktree, and keeps new benchmark cases in their own
+  `benchmarks/bench_<module>.py` so that parallel PRs don't conflict.
+- Workers open PRs and wait for green CI. The coordinator reviews and merges them.
+
 ## Conventions (summary; details in docs/ARCHITECTURE.md)
 
 - **Shapes:** `k` has shape `(K,)` → outputs `(K, ...)`. Layer-0 functions are elementwise
