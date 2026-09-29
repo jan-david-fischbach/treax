@@ -88,6 +88,13 @@ from treax.special._misc import (
     safe_div,
     safe_where,
 )
+from treax.special._wigner3j import (
+    Wigner3jCOO,
+    wigner3j,
+    wigner3j_j3,
+    wigner3j_sparse,
+    wigner3j_table,
+)
 
 __all__ = [
     "car2cyl",
@@ -152,6 +159,11 @@ __all__ = [
     "vpol2car",
     "vsph2car",
     "vsph2cyl",
+    "wigner3j",
+    "wigner3j_j3",
+    "wigner3j_sparse",
+    "wigner3j_table",
+    "Wigner3jCOO",
     "wofz",
     "yv",
     "yv_d",
