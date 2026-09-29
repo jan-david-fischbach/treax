@@ -1,0 +1,39 @@
+"""Benchmarks for the vector spherical harmonic tables (#30 [3.1]).
+
+Evaluations are counted as table entries: ``n * (lmax + 1) * (2 lmax + 1)`` vectors
+per call. The treams baseline broadcasts its ``vsh_X`` gufunc over the same grid.
+"""
+
+import numpy as np
+
+from run import Case
+from treax import special
+
+
+def _args(k, n, lmax):
+    rng = np.random.default_rng(0)
+    return (lmax, rng.uniform(0, np.pi, (k, n)), rng.uniform(-np.pi, np.pi, (k, n)))
+
+
+def _treams(lmax, theta, phi):
+    import treams.special
+
+    l = np.arange(lmax + 1)[:, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :]
+    with np.errstate(all="ignore"):
+        return treams.special.vsh_X(l, m, theta[..., None, None], phi[..., None, None])
+
+
+CASES = [
+    Case(
+        name="special.vsh_X_table",
+        make_inputs=_args,
+        treax_fn=special.vsh_X_table,
+        treams_fn=_treams,
+        grid=dict(k=[1, 16], n=[100, 1_000], lmax=[6, 15]),
+        quick_grid=dict(k=[1], n=[100], lmax=[6]),
+        static_argnums=(0,),
+        evals=lambda k, n, lmax: k * n * (lmax + 1) * (2 * lmax + 1),
+        treams_max_evals=2_000_000,
+    )
+]

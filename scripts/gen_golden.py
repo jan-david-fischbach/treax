@@ -451,6 +451,31 @@ def wigner3j():
     }
 
 
+@generator
+def vsh():
+    """special/_waves.pyx:158-197 vsh_X/Y/Z tables for l <= 10 (#30), real and complex
+    theta. Entries with |m| > l are set to 0 (treams: NaN, D27).
+    """
+    rng = np.random.default_rng(30)
+    lmax = 10
+    l = np.arange(lmax + 1)[:, None, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :, None]
+    theta = np.concatenate([rng.uniform(-1, 7, 12), [0.0, np.pi, 1e-3]])
+    phi = rng.uniform(-np.pi, np.pi, theta.size)
+    theta_c = rng.normal(size=6) + 1j * rng.normal(size=6)
+    phi_c = rng.uniform(-np.pi, np.pi, 6)
+    out = {"lmax": np.array(lmax), "theta": theta, "phi": phi}
+    out.update(theta_c=theta_c, phi_c=phi_c)
+    inside = np.abs(m) <= l
+    with np.errstate(all="ignore"):
+        for name in "XYZ":
+            f = getattr(treams.special, f"vsh_{name}")
+            for tag, t, p in (("", theta, phi), ("_c", theta_c, phi_c)):
+                val = f(l[..., 0], m[..., 0], t[:, None, None], p[:, None, None])
+                out[name + tag] = np.where(inside, val, 0)
+    return out
+
+
 #: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
 INCGAMMA_ORDERS_INT = np.arange(-12, 4)
 INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5

@@ -93,6 +93,14 @@ from treax.special._misc import (
     safe_div,
     safe_where,
 )
+from treax.special._waves import (
+    vsh_X,
+    vsh_X_table,
+    vsh_Y,
+    vsh_Y_table,
+    vsh_Z,
+    vsh_Z_table,
+)
 from treax.special._wigner3j import (
     Wigner3jCOO,
     wigner3j,
@@ -164,6 +172,12 @@ __all__ = [
     "vcyl2car",
     "vcyl2sph",
     "vpol2car",
+    "vsh_X",
+    "vsh_X_table",
+    "vsh_Y",
+    "vsh_Y_table",
+    "vsh_Z",
+    "vsh_Z_table",
     "vsph2car",
     "vsph2cyl",
     "wigner3j",
