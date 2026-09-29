@@ -92,13 +92,30 @@ def _powers(x, n):
     return jnp.stack(out, axis=-1)
 
 
-def _table(lmax, theta):
+def _recur(lmax, theta, mi, ki, elementwise):
+    """``d^l_{mk}`` for ``l = 0 .. lmax`` (new leading axis) at the index arrays.
+
+    ``mi``, ``ki`` are host indices ``m + lmax``, ``k + lmax``. With
+    ``elementwise=False`` they are the full ``(2 lmax + 1)^2`` grid and the result has
+    shape ``(lmax + 1, *theta.shape, *mi.shape)``; with ``elementwise=True`` they have
+    ``theta``'s shape (one ``(m, k)`` per element, the treams-style scalar API), and
+    the result ``(lmax + 1, *theta.shape)``. The recursions of different ``(m, k)``
+    are independent, so the scalar API never builds the full table.
+    """
     c0, p, q, a1, a0, b, start, special = _coeffs(lmax)
+    c0, p, q = c0[mi, ki], p[mi, ki], q[mi, ki]
+    rows = tuple(jnp.asarray(r[:, mi, ki]) for r in (a1, a0, b, start, special))
     half = theta / 2
     cp = _powers(jnp.cos(half), 2 * lmax)
     sp = _powers(jnp.sin(half), 2 * lmax)
-    init = jnp.asarray(c0) * cp[..., p] * sp[..., q]  # (..., 2L+1, 2L+1)
-    x = jnp.cos(theta)[..., None, None]
+    if elementwise:
+        cp = jnp.take_along_axis(cp, jnp.asarray(p)[..., None], -1)[..., 0]
+        sp = jnp.take_along_axis(sp, jnp.asarray(q)[..., None], -1)[..., 0]
+        x = jnp.cos(theta)
+    else:
+        cp, sp = cp[..., p], sp[..., q]
+        x = jnp.cos(theta)[..., None, None]
+    init = jnp.asarray(c0) * cp * sp
     zero = jnp.zeros_like(init)
 
     def step(carry, row):
@@ -109,24 +126,32 @@ def _table(lmax, theta):
         cur = jnp.where(special_l, jnp.broadcast_to(x, cur.shape), cur)
         return (cur, prev), cur
 
-    rows = tuple(jnp.asarray(r) for r in (a1, a0, b, start, special))
     _, out = jax.lax.scan(step, (zero, zero), rows)
-    out = jnp.moveaxis(out, 0, -3)
 
     # treams' exact special cases after reducing Re(theta) to [0, 2 pi)
     # (_wignerd.pyx:163-179): d(0) = delta_mk, d(pi) = (-1)^(l+k) delta_{k,-m}
     red = jnp.mod(jnp.real(theta), 2 * np.pi)
     red = jax.lax.complex(red, jnp.imag(theta)) if jnp.iscomplexobj(theta) else red
-    at0 = (red == 0)[..., None, None, None]
-    atpi = (jnp.abs(red - np.pi) < 1e-16)[..., None, None, None]
-    l = np.arange(lmax + 1)[:, None, None]  # noqa: E741
-    m = np.arange(-lmax, lmax + 1)[:, None]
-    k = m.T
+    at0, atpi = red == 0, jnp.abs(red - np.pi) < 1e-16
+    if not elementwise:
+        at0, atpi = at0[..., None, None], atpi[..., None, None]
+    l = np.arange(lmax + 1).reshape((-1,) + (1,) * mi.ndim)  # noqa: E741
+    m, k = mi - lmax, ki - lmax
     inside = (np.abs(m) <= l) & (np.abs(k) <= l)
     d0 = np.where(inside & (m == k), 1.0, 0.0)
     dpi = np.where(inside & (k == -m), 1.0 - 2.0 * ((l + k) % 2), 0.0)
+    if not elementwise:  # l axis first, then theta's axes, then (m, k)
+        d0 = d0.reshape((lmax + 1,) + (1,) * theta.ndim + mi.shape)
+        dpi = dpi.reshape(d0.shape)
     out = jnp.where(at0, jnp.asarray(d0, out.dtype), out)
     return jnp.where(atpi, jnp.asarray(dpi, out.dtype), out)
+
+
+def _table(lmax, theta):
+    """Full table ``(*theta.shape, lmax + 1, 2 lmax + 1, 2 lmax + 1)``."""
+    n = 2 * lmax + 1
+    mi, ki = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+    return jnp.moveaxis(_recur(lmax, theta, mi, ki, False), 0, -3)
 
 
 def _prepare(theta):
@@ -203,22 +228,6 @@ def _static_lmk(l, m, k):  # noqa: E741
     return arrs
 
 
-def _gather(tab, lmax, l, m, k, shape):  # noqa: E741
-    inside = (np.abs(m) <= l) & (np.abs(k) <= l)
-    li = np.where(inside, l, 0)
-    mi = np.where(inside, m + lmax, lmax)
-    ki = np.where(inside, k + lmax, lmax)
-    lb, mb, kb, ib = (np.broadcast_to(a, shape) for a in (li, mi, ki, inside))
-    flat = tab.reshape((*tab.shape[:-3], -1))
-    idx = (lb * (2 * lmax + 1) + mb) * (2 * lmax + 1) + kb
-    g = jnp.take_along_axis(
-        jnp.broadcast_to(flat, (*shape, flat.shape[-1])),
-        jnp.asarray(idx)[..., None],
-        -1,
-    )[..., 0]
-    return jnp.where(jnp.asarray(ib), g, jnp.zeros((), g.dtype))
-
-
 def wignersmalld(l: ArrayLike, m: ArrayLike, k: ArrayLike, theta: ArrayLike):  # noqa: E741
     """Wigner small-d ``d^l_{mk}(theta)``, elementwise (treams API).
 
@@ -242,8 +251,13 @@ def wignersmalld(l: ArrayLike, m: ArrayLike, k: ArrayLike, theta: ArrayLike):  #
     theta = _prepare(theta)
     shape = np.broadcast_shapes(l.shape, m.shape, k.shape, theta.shape)
     lmax = int(l.max()) if l.size else 0
-    tab = _table(lmax, jnp.broadcast_to(theta, shape))
-    return _gather(tab, lmax, l, m, k, shape)
+    lb, mb, kb = (np.broadcast_to(a, shape) for a in (l, m, k))
+    inside = (np.abs(mb) <= lb) & (np.abs(kb) <= lb)
+    mi = np.where(inside, mb + lmax, lmax)
+    ki = np.where(inside, kb + lmax, lmax)
+    out = _recur(lmax, jnp.broadcast_to(theta, shape), mi, ki, True)
+    g = jnp.take_along_axis(out, jnp.asarray(np.where(inside, lb, 0))[None], 0)[0]
+    return jnp.where(jnp.asarray(inside), g, jnp.zeros((), g.dtype))
 
 
 def wignerd(
