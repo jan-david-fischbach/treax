@@ -8,7 +8,7 @@ Update the status column in the PR that closes the issue.
 | treams | treax | issue | status |
 |---|---|---|---|
 | `special/_misc.pyx` minusonepow, ipow, fused math | `special/_misc.py` | [#18](https://github.com/jan-david-fischbach/treax/issues/18) [2.1] | ✅ (minusonepow, ipow, factorial_ratio_sqrt, csqrt, safe_where, safe_div; fused sin/cos/exp/pow/abs are `jnp.*`) |
-| `special/_coord.pyx`, `_gufuncs.pyx:485-1091` (car2sph …, vcar2sph …) | `special/_coord.py` | [#29](https://github.com/jan-david-fischbach/treax/issues/29) [2.12] | 🟡 (car2sph, sph2car) |
+| `special/_coord.pyx`, `_gufuncs.pyx:485-1091` (car2sph …, vcar2sph …) | `special/_coord.py` | [#29](https://github.com/jan-david-fischbach/treax/issues/29) [2.12] | ✅ (all 8 point and 8 vector transforms) |
 | scipy `erfc` (complex), used in `_integrals.pyx:49, 101-137` | `special/_erf.py` (erfc, wofz) | [#19](https://github.com/jan-david-fischbach/treax/issues/19) [2.2] | ✅ |
 | scipy `exp1` (complex) | `special/_expint.py` | [#20](https://github.com/jan-david-fischbach/treax/issues/20) [2.3] | ✅ (exp1) |
 | `special/_integrals.pyx:18` incgamma | `special/_integrals.py` | [#21](https://github.com/jan-david-fischbach/treax/issues/21) [2.4] | ✅ (incgamma, incgamma_table, custom_jvp) |
@@ -17,7 +17,7 @@ Update the status column in the PR that closes the issue.
 | `special/_waves.pyx:30-155` clpmv, csph_harm, lpmv, sph_harm, pi_fun, tau_fun | `special/_legendre.py` | [#24](https://github.com/jan-david-fischbach/treax/issues/24) [2.7] | ✅ (lpmv, sph_harm, pi_fun, tau_fun, `*_table` and normalised variants; D19, D20) |
 | `special/_wigner3j.pyx` | `special/_wigner3j.py` | [#25](https://github.com/jan-david-fischbach/treax/issues/25) [2.8] | ✅ (wigner3j, wigner3j_j3, dense `wigner3j_table`, COO `wigner3j_sparse`; host NumPy, D22) |
 | `special/_wignerd.pyx` | `special/_wignerd.py` | [#26](https://github.com/jan-david-fischbach/treax/issues/26) [2.9] | ✅ (wignersmalld, wignerd, `*_table`, real and complex θ; D26) |
-| `special/_integrals.pyx:55-254` intkambe | `special/_integrals.py` | [#27](https://github.com/jan-david-fischbach/treax/issues/27) [2.10] | ⬜ |
+| `special/_integrals.pyx:55-254` intkambe | `special/_integrals.py` | [#27](https://github.com/jan-david-fischbach/treax/issues/27) [2.10] | ✅ (intkambe, intkambe_table, custom_jvp; D4, D23-D25) |
 | `special/_waves.pyx:158-197` vsh_X/Y/Z | `special/_waves.py` | [#30](https://github.com/jan-david-fischbach/treax/issues/30) [3.1] | ⬜ |
 | `special/_waves.pyx:200-293` vsw_* | `special/_waves.py` | [#31](https://github.com/jan-david-fischbach/treax/issues/31) [3.2] | ⬜ |
 | `special/_waves.pyx:296-390` vcw_* | `special/_waves.py` | [#32](https://github.com/jan-david-fischbach/treax/issues/32) [3.3] | ⬜ |

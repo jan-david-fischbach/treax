@@ -46,11 +46,14 @@ quadrants and both sides of the cut, the maximum relative error is 4e-13. For or
 """
 
 import math
+from functools import partial
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
+
+from treax.special._erf import erfc
 
 _EULER_GAMMA = 0.57721566490153286061
 #: Direct value by power series for |z| below this radius.
@@ -388,3 +391,339 @@ def incgamma(n: ArrayLike, z: ArrayLike) -> jnp.ndarray:
         ]
         out = val if out is None else jnp.where(jnp.broadcast_to(sel, shape), val, out)
     return out
+
+
+# --------------------------------------------------------------------- Kambe integral
+#
+# I_n(z, eta) = int_eta^inf t^n exp(-z^2 t^2 / 2 + 1 / (2 t^2)) dt
+# (treams/special/_integrals.pyx:55-254), see intkambe_table for the method.
+
+#: Terms of the incomplete-gamma series (odd seeds, and negative orders for large
+#: |eta|). The series converges like the exponential series of lambda = 1 / (2 eta^2):
+#: 48 terms give 1e-15 for |lambda| <= 8 (|eta| >= 0.25).
+_KAMBE_TERMS = 48
+#: Negative orders below -3 come from the series where |eta| >= this (downward
+#: recursion is unstable there) and from downward recursion below it.
+_KAMBE_ETA_SERIES = 0.5
+#: Terms of the series for the negative orders (|lambda| <= 1 / (2 * 0.5^2) = 2).
+_KAMBE_TERMS_NEG = 30
+
+
+def _kambe_branch(x, ze):
+    """Integer ``m`` with ``log x = 2 log(z eta) - log 2 + 2 pi i m`` (principal logs).
+
+    The path ``t = eta .. inf`` maps to ``s = z^2 t^2 / 2`` running from ``x`` to
+    ``+inf``; the incomplete gamma functions of the series are continued along it,
+    which differs from the principal branch at ``x`` when ``Re(z eta) < 0`` (``m != 0``,
+    D24). For real ``z eta < 0`` the path passes through ``t = 0``; there treams'
+    principal branch is kept (``m = 0``).
+    """
+    d = jnp.imag(_clog(x) - 2 * _clog(ze)) / (2 * np.pi)
+    return jnp.where(jnp.imag(ze) == 0, 0.0, jnp.round(d))
+
+
+def _gamma_continued(g, orders, m):
+    """Continue principal ``Gamma(a, x)`` values ``g`` (orders on the last axis)."""
+    orders = np.asarray(orders, dtype=float)
+    m = m[..., None]
+    if np.all(orders == np.round(orders)):
+        # Gamma(-k, x) = (-1)^k / k! (E1(x) - ...), E1 = -log x + ...: log shifts by
+        # 2 pi i m. Positive integer orders are entire.
+        k = -orders
+        coef = np.where(
+            k >= 0,
+            (-1.0) ** np.abs(k) / np.array([math.gamma(abs(v) + 1) for v in k]),
+            0.0,
+        )
+        return g + jnp.asarray(coef) * (2j * np.pi) * m
+    # half-integer: x^a changes sign for odd m
+    gam = np.array([math.gamma(a) for a in orders])
+    s = 1.0 - 2.0 * jnp.mod(m, 2)
+    return jnp.asarray(gam) * (1 - s) + s * g
+
+
+def _kambe_seeds(z, eta, x, m, nterms):
+    """I_-3, I_-2, I_-1, I_0 for z != 0, eta != 0, Re z >= 0 (complex)."""
+    # I_-2, I_0: erfc closed form (_integrals.pyx:98-150)
+    sq = np.sqrt(0.5)
+    fp = erfc((z * eta - 1j / eta) * sq) * jnp.exp(-1j * z)
+    fm = erfc((z * eta + 1j / eta) * sq) * jnp.exp(1j * z)
+    sqpi = math.sqrt(math.pi)
+    i_m2 = -0.5j * (fp - fm) * sqpi * sq
+    i_0 = (fp + fm) * sqpi * 0.5 * sq / z
+    # I_-3, I_-1: sum_mu (z^2 / 4)^mu / mu! Gamma(-mu (- 1), x) (_integrals.pyx:55-95)
+    orders = np.arange(-nterms, 1)
+    g = _gamma_continued(_incgamma_table(-nterms, 0, False, x), orders, m)
+    mu = np.arange(nterms)
+    q = z * z / 4
+    lq = _clog(q)[..., None]
+    c = jnp.exp(mu * lq - jnp.asarray([math.lgamma(v + 1) for v in mu]))
+    c = jnp.where(q[..., None] == 0, jnp.asarray(mu == 0, c.dtype), c)
+    # g[..., j] is order j - nterms: order -mu at index nterms - mu
+    i_m1 = 0.5 * jnp.sum(c * g[..., nterms - mu], axis=-1)
+    i_m3 = q * jnp.sum(c * g[..., nterms - 1 - mu], axis=-1)
+    return i_m3, i_m2, i_m1, i_0
+
+
+def _kambe_series_neg(nmin, z, eta, x, m, nterms):
+    """I_n for n = nmin .. -4 by the incomplete-gamma series (orders on last axis).
+
+    ``I_n = 1/2 sum_mu 2^a z^(-2a) / (mu! 2^mu) Gamma(a, x)``, ``a = (n + 1) / 2 - mu``
+    (expand ``exp(1 / (2 t^2))``, integrate term by term).
+    """
+    ns = np.arange(nmin, -3)
+    mu = np.arange(nterms)
+    out = []
+    lz = _clog(z)[..., None, None]
+    for half in (False, True):
+        sel = (ns % 2 == 0) if half else (ns % 2 != 0)
+        if not sel.any():
+            out.append(None)
+            continue
+        nn = ns[sel]
+        # a = (n + 1)/2 - mu: integer part lo .. hi (+1/2 for even n)
+        a = (nn[:, None] + 1) / 2 - mu[None, :]
+        base = np.floor(a).astype(int)
+        lo, hi = int(base.min()), int(base.max())
+        g = _incgamma_table(lo, hi, half, x)
+        g = _gamma_continued(g, np.arange(lo, hi + 1) + (0.5 if half else 0.0), m)
+        gg = g[..., base - lo]  # (..., n, mu)
+        lcoef = (
+            a * math.log(2)
+            - mu * math.log(2)
+            - np.array([math.lgamma(v + 1) for v in mu])
+        )
+        # 2^a z^(-2a) with the integer power z^(2 mu - n - 1)
+        p = (2 * mu[None, :] - nn[:, None] - 1).astype(float)
+        term = jnp.exp(jnp.asarray(lcoef) + p * lz) * gg
+        out.append((nn, 0.5 * jnp.sum(term, axis=-1)))
+    vals = [None] * ns.size
+    for item in out:
+        if item is None:
+            continue
+        nn, v = item
+        for i, n in enumerate(nn):
+            vals[n - nmin] = v[..., i]
+    return jnp.stack(vals, axis=-1)
+
+
+def _kambe_core(nmin, nmax, z, eta, nterms):
+    """I_n for n = nmin .. nmax (last axis), complex z and eta broadcast together."""
+    z, eta = jnp.broadcast_arrays(z, eta)
+    z = jnp.where(jnp.real(z) < 0, -z, z)  # I_n depends on z^2 (_integrals.pyx:99)
+    zero_z = z == 0
+    zero_eta = eta == 0
+    one = jnp.ones((), z.dtype)
+    zs = jnp.where(zero_z, one, z)
+    es = jnp.where(zero_eta, one, eta)
+    z2 = zs * zs
+    w = (1 / (es * es) - z2 * es * es) / 2
+    ew = jnp.exp(w)
+    x = z2 * es * es / 2
+    m = _kambe_branch(x, zs * es)
+    lo, hi = min(nmin, -3), max(nmax, 0)
+    i_m3, i_m2, i_m1, i_0 = _kambe_seeds(zs, es, x, m, nterms)
+
+    # z = 0 (_integrals.pyx:190-201): I_-3 = exp(1/(2 eta^2)) - 1, I_n = inf for
+    # n >= -1, and I_-2 from the closed form (finite at z = 0)
+    e0 = jnp.exp(0.5 / (es * es))
+    inf = jnp.asarray(complex(np.inf, 0.0), z.dtype)
+    sq = np.sqrt(0.5)
+    fp0 = erfc(-1j / es * sq)
+    fm0 = erfc(1j / es * sq)
+    i_m2_z0 = -0.5j * (fp0 - fm0) * math.sqrt(math.pi) * sq
+    i_m3 = jnp.where(zero_z, e0 - 1, i_m3)
+    i_m2 = jnp.where(zero_z, i_m2_z0, i_m2)
+    i_m1 = jnp.where(zero_z, inf, i_m1)
+    i_0 = jnp.where(zero_z, inf, i_0)
+    z2 = jnp.where(zero_z, jnp.zeros_like(z2), z2)
+    ew = jnp.where(zero_z, e0, ew)
+    cols = {-3: i_m3, -2: i_m2, -1: i_m1, 0: i_0}
+
+    # upward, n = 1 .. hi: I_n z^2 = (n - 1) I_{n-2} - I_{n-4} + eta^(n-1) e^w
+    if hi >= 1:
+
+        def up(carry, n):
+            a4, a3, a2, a1, p = carry  # I_{n-4} .. I_{n-1}, eta^(n-1) e^w
+            new = ((n - 1) * a2 - a4 + p) / z2
+            return (a3, a2, a1, new, p * es), new
+
+        init = (i_m3, i_m2, i_m1, i_0, ew)
+        _, ups = jax.lax.scan(up, init, jnp.arange(1, hi + 1, dtype=jnp.real(z).dtype))
+        ups = jnp.where(zero_z, inf, ups)
+        for k in range(hi):
+            cols[k + 1] = ups[k]
+
+    # downward, n = -4 .. lo: I_n = (n + 3) I_{n+2} - z^2 I_{n+4} + eta^(n+3) e^w
+    if lo <= -4:
+
+        def down(carry, n):
+            b1, b2, b3, b4, p = carry  # I_{n+1} .. I_{n+4}, eta^(n+3) e^w
+            zt = jnp.where(zero_z, jnp.zeros_like(b4), z2 * b4)  # 0 * inf at z = 0
+            new = (n + 3) * b2 - zt + p
+            return (new, b1, b2, b3, p / es), new
+
+        init = (i_m3, i_m2, i_m1, i_0, ew / es)
+        _, downs = jax.lax.scan(
+            down, init, jnp.arange(-4, lo - 1, -1, dtype=jnp.real(z).dtype)
+        )
+        ser = _kambe_series_neg(lo, zs, es, x, m, _KAMBE_TERMS_NEG)
+        use_ser = (jnp.abs(eta) >= _KAMBE_ETA_SERIES) & ~zero_z
+        for k in range(-4 - lo + 1):
+            n = -4 - k
+            cols[n] = jnp.where(use_ser, ser[..., n - lo], downs[k])
+
+    out = jnp.stack([cols[n] for n in range(nmin, nmax + 1)], axis=-1)
+    return jnp.where(zero_eta[..., None], inf, out)
+
+
+#: one fused program per (orders, shapes): eager treams-style calls would otherwise
+#: dispatch the seeds, series and recursions primitive by primitive
+_kambe_core_jit = jax.jit(_kambe_core, static_argnums=(0, 1, 4))
+
+
+@partial(jax.custom_jvp, nondiff_argnums=(0, 1, 4))
+def _kambe_table(nmin, nmax, z, eta, nterms):
+    return _kambe_core_jit(nmin, nmax, z, eta, nterms)
+
+
+@_kambe_table.defjvp
+def _kambe_table_jvp(nmin, nmax, nterms, primals, tangents):
+    z, eta = primals
+    dz, deta = tangents
+    full = _kambe_table(nmin, nmax + 2, z, eta, nterms)
+    out = full[..., :-2]
+    zb, eb = jnp.broadcast_arrays(z, eta)
+    # dI_n/dz = -z I_{n+2} (also for Re z < 0: I_n is even in z)
+    dz_part = -zb[..., None] * full[..., 2:]
+    # dI_n/deta = -eta^n exp(-z^2 eta^2 / 2 + 1 / (2 eta^2))
+    ns = np.arange(nmin, nmax + 1)
+    w = (1 / (eb * eb) - zb * zb * eb * eb) / 2
+    deta_part = -jnp.exp(ns * _clog(eb)[..., None] + w[..., None])
+    dzb = jnp.broadcast_to(dz, zb.shape)[..., None]
+    detab = jnp.broadcast_to(deta, eb.shape)[..., None]
+    return out, dz_part * dzb + deta_part * detab
+
+
+def _check_nterms(nterms):
+    if isinstance(nterms, bool) or not isinstance(nterms, int | np.integer):
+        raise ValueError(f"nterms must be a static int, got {nterms!r}")
+    if nterms < 1:
+        raise ValueError(f"nterms must be positive, got {nterms}")
+    return int(nterms)
+
+
+def intkambe_table(
+    nmin: int,
+    nmax: int,
+    z: ArrayLike,
+    eta: ArrayLike,
+    nterms: int = _KAMBE_TERMS,
+) -> jnp.ndarray:
+    r"""Kambe integrals ``I_n(z, eta)`` for all orders ``n = nmin .. nmax``.
+
+    Order-table version (ADR-002) of ``treams.special.intkambe``
+    (``treams/special/_integrals.pyx:55-254``):
+
+    .. math::
+
+        I_n(z, \eta) = \int_\eta^\infty t^n
+        \mathrm e^{-\frac{z^2 t^2}{2} + \frac{1}{2 t^2}} \mathrm d t
+
+    Method (``Re z < 0`` is flipped, ``I_n`` depends on ``z^2`` only):
+
+    * ``I_-2``, ``I_0``: closed form with ``erfc`` (``_integrals.pyx:98-150``);
+    * ``I_-3``, ``I_-1``: series in incomplete gamma functions
+      ``sum_mu (z^2/4)^mu / mu! Gamma(-mu (-1), z^2 eta^2 / 2)``
+      (``_integrals.pyx:55-95``) with ``nterms`` terms instead of treams' fixed 21
+      (D4). It converges like the exponential series of ``1 / (2 eta^2)``: the default
+      48 terms reach 1e-15 for ``|eta| >= 0.25`` (treams' 21 terms lose 1e-7 at
+      ``eta = 0.3``);
+    * ``n >= 1``: upward recursion
+      ``z^2 I_n = (n - 1) I_{n-2} - I_{n-4} + eta^(n-1) e^w``,
+      ``w = (1/eta^2 - z^2 eta^2) / 2``, which is stable (``I_n`` is the dominant
+      solution for increasing ``n``);
+    * ``n <= -4``: downward recursion for ``|eta| < 0.5``, as treams. For larger
+      ``|eta|`` the downward recursion is unstable (``I_n`` decays like ``eta^n`` while
+      the homogeneous solutions grow factorially; treams loses all digits by
+      ``n = -30`` at ``eta = 3``, D23), so the orders come directly from the general
+      series ``I_n = 1/2 sum_mu 2^a z^(-2a) / (mu! 2^mu) Gamma(a, z^2 eta^2 / 2)``,
+      ``a = (n + 1)/2 - mu`` (30 terms, as ``|1 / (2 eta^2)| <= 2`` there).
+
+    The incomplete gamma functions are continued along the integration path
+    (``s = z^2 t^2 / 2`` from ``z^2 eta^2 / 2`` to ``+inf``). This differs from
+    treams' principal branch when ``Re(z eta) < 0``, where treams' odd orders do not
+    match the integral (D24).
+
+    Special values follow treams (``_integrals.pyx:188-201``): ``eta = 0`` gives
+    ``inf``; at ``z = 0``, ``I_n = inf`` for ``n >= -1``,
+    ``I_-3 = exp(1/(2 eta^2)) - 1``, and the negative orders follow from the recursion
+    without the ``z^2`` term (treams returns NaN for odd ``n <= -5`` there, D25).
+
+    The JVP uses ``dI_n/dz = -z I_{n+2}`` and
+    ``dI_n/deta = -eta^n exp(-z^2 eta^2 / 2 + 1 / (2 eta^2))``.
+
+    Args:
+        nmin: Lowest order (static integer).
+        nmax: Highest order (static integer, ``>= nmin``).
+        z: Real or complex argument. Broadcasts with ``eta`` over all leading axes.
+        eta: Real or complex lower integration limit.
+        nterms: Terms of the series for ``I_-3``, ``I_-1`` (static).
+
+    Returns:
+        Array of shape ``(*broadcast(z, eta).shape, nmax - nmin + 1)``; complex, or
+        real if both ``z`` and ``eta`` are real (like treams' real loop).
+
+    Raises:
+        ValueError: If an order or ``nterms`` is not a static integer or
+            ``nmax < nmin``.
+    """
+    _check_order_range(nmin, nmax)
+    nmin, nmax = int(nmin), int(nmax)
+    nterms = _check_nterms(nterms)
+    z = jnp.asarray(z)
+    eta = jnp.asarray(eta)
+    real = not (
+        jnp.issubdtype(z.dtype, jnp.complexfloating)
+        or jnp.issubdtype(eta.dtype, jnp.complexfloating)
+    )
+    ct = jnp.result_type(z.dtype, eta.dtype, complex)
+    out = _kambe_table(nmin, nmax, z.astype(ct), eta.astype(ct), nterms)
+    return jnp.real(out) if real else out
+
+
+def intkambe(
+    n: ArrayLike, z: ArrayLike, eta: ArrayLike, nterms: int = _KAMBE_TERMS
+) -> jnp.ndarray:
+    r"""Kambe integral ``I_n(z, eta)`` (treams-compatible, elementwise).
+
+    Port of ``treams.special.intkambe`` (``treams/special/_integrals.pyx:203-254``).
+    Gathers from :func:`intkambe_table` over the static orders in ``n``.
+
+    Args:
+        n: Static integer order(s). Broadcasts with ``z`` and ``eta``.
+        z: Real or complex argument.
+        eta: Real or complex lower integration limit.
+        nterms: Terms of the series for ``I_-3``, ``I_-1`` (static).
+
+    Returns:
+        ``I_n(z, eta)`` with the broadcast shape of ``n``, ``z`` and ``eta``.
+
+    Raises:
+        ValueError: If ``n`` is traced or not an integer.
+    """
+    if isinstance(n, jax.Array | jax.core.Tracer):
+        raise ValueError("intkambe: the order n must be static (Python or NumPy)")
+    n = np.asarray(n)
+    if n.dtype.kind == "f" and np.all(n == np.round(n)):
+        n = n.astype(np.int64)
+    if n.dtype.kind not in "iu":
+        raise ValueError(f"intkambe: n must be an integer, got {n!r}")
+    z = jnp.asarray(z)
+    eta = jnp.asarray(eta)
+    shape = np.broadcast_shapes(n.shape, z.shape, eta.shape)
+    nmin, nmax = int(n.min()), int(n.max())
+    tab = intkambe_table(nmin, nmax, z, eta, nterms)
+    tab = jnp.broadcast_to(tab, (*shape, nmax - nmin + 1))
+    idx = jnp.asarray(np.broadcast_to(n - nmin, shape)[..., None])
+    return jnp.take_along_axis(tab, idx, axis=-1)[..., 0]
