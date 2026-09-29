@@ -261,7 +261,8 @@ def bessel_cyl():
             ("h2_d", sp.hankel2_d),
         ]:
             out[name] = np.asarray(f(m, zc), dtype=complex)
-        for name, f in [("jv", sp.jv), ("yv", sp.yv), ("jv_d", sp.jv_d), ("yv_d", sp.yv_d)]:
+        real_fns = [("jv", sp.jv), ("yv", sp.yv), ("jv_d", sp.jv_d), ("yv_d", sp.yv_d)]
+        for name, f in real_fns:
             out[f"{name}_real"] = np.asarray(f(m, x), dtype=float)
     return out
 
