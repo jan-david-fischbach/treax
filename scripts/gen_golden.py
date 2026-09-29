@@ -366,6 +366,39 @@ def legendre():
     return out
 
 
+@generator
+def wignerd():
+    """special/_wignerd.pyx: wignersmalld and wignerd tables for l <= 8 (#26).
+
+    ``d[i, l, m + 8, k + 8]``; treams is accurate at these degrees and angles (it
+    loses digits at l >~ 30 and for theta -> 0, D26). Includes theta = 0, pi, 2 pi
+    and negative angles.
+    """
+    rng = np.random.default_rng(26)
+    lmax = 8
+    l = np.arange(lmax + 1)[:, None, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[:, None]
+    k = m.T
+    theta = np.concatenate(
+        [rng.uniform(-7, 7, 10), [0.0, np.pi, 2 * np.pi, -np.pi / 2, 0.05]]
+    )
+    theta_c = np.array([0.5 + 0.3j, 2 - 0.5j, 1j, -0.7j, 7 + 1j])
+    phi = rng.uniform(-np.pi, np.pi, theta.size)
+    psi = rng.uniform(-np.pi, np.pi, theta.size)
+    sp = treams.special
+    t = theta[:, None, None, None]
+    return {
+        "lmax": np.array(lmax),
+        "theta": theta,
+        "d": sp.wignersmalld(l, m, k, t),
+        "theta_c": theta_c,
+        "d_c": sp.wignersmalld(l, m, k, theta_c[:, None, None, None]),
+        "phi": phi,
+        "psi": psi,
+        "D": sp.wignerd(l, m, k, phi[:, None, None, None], t, psi[:, None, None, None]),
+    }
+
+
 #: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
 INCGAMMA_ORDERS_INT = np.arange(-12, 4)
 INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5

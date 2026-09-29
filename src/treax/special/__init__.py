@@ -71,6 +71,12 @@ from treax.special._misc import (
     safe_div,
     safe_where,
 )
+from treax.special._wignerd import (
+    wignerd,
+    wignerd_table,
+    wignersmalld,
+    wignersmalld_table,
+)
 
 __all__ = [
     "car2sph",
@@ -121,6 +127,10 @@ __all__ = [
     "spherical_yn_table",
     "tau_fun",
     "tau_fun_table",
+    "wignerd",
+    "wignerd_table",
+    "wignersmalld",
+    "wignersmalld_table",
     "wofz",
     "yv",
     "yv_d",
