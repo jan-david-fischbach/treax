@@ -61,3 +61,19 @@ def mpmath():
     mp = pytest.importorskip("mpmath")
     mp.mp.dps = 30
     return mp
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _clear_jax_caches():
+    """Drop JAX's compiled executables after each test module.
+
+    One pytest(-xdist) worker runs many modules in one process. Keeping every
+    module's jit cache alive grew a sequential run to 4.3 GB and crashed XLA's
+    compiler late in the suite (segfault in ``backend_compile_and_load``); two CI
+    workers exceeded the runner's memory (the runner is killed, exit code 143).
+    Clearing per module: 2.3 GB peak, no crash.
+    """
+    yield
+    import jax
+
+    jax.clear_caches()
