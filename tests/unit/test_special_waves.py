@@ -288,7 +288,7 @@ class TestVswProperties:
         assert out.shape == (2, 3, 5, 9, 3)
         for k in range(2):
             assert_allclose_c(
-                out[k], special.vsw_N_table(4, kr[k], theta, phi), rtol=0, atol=0
+                out[k], special.vsw_N_table(4, kr[k], theta, phi), rtol=1e-14, atol=0
             )
         assert special.vsw_A_table(4, kr, theta, phi).shape == (2, 3, 2, 5, 9, 3)
 

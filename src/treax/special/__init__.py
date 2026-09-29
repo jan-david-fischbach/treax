@@ -158,9 +158,6 @@ from treax.special._wignerd import (
 )
 
 __all__ = [
-    "<<<<<<< HEAD",
-    "=======",
-    ">>>>>>> issue-35-tl-vcw",
     "car2cyl",
     "car2pol",
     "car2sph",
