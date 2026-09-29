@@ -594,8 +594,10 @@ def _kambe_table_jvp(nmin, nmax, nterms, primals, tangents):
     full = _kambe_table(nmin, nmax + 2, z, eta, nterms)
     out = full[..., :-2]
     zb, eb = jnp.broadcast_arrays(z, eta)
-    # dI_n/dz = -z I_{n+2} (also for Re z < 0: I_n is even in z)
-    dz_part = -zb[..., None] * full[..., 2:]
+    # dI_n/dz = -z I_{n+2} (also for Re z < 0: I_n is even in z); at z = 0 it is 0
+    # (I_n is even), not 0 * inf where I_{n+2} = inf (n = -3, -2)
+    zero = (zb == 0)[..., None]
+    dz_part = jnp.where(zero, 0.0, -zb[..., None] * full[..., 2:])
     # dI_n/deta = -eta^n exp(-z^2 eta^2 / 2 + 1 / (2 eta^2))
     ns = np.arange(nmin, nmax + 1)
     w = (1 / (eb * eb) - zb * zb * eb * eb) / 2
