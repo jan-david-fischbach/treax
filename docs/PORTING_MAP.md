@@ -23,7 +23,7 @@ Update the status column in the PR that closes the issue.
 | `special/_waves.pyx:296-390` vcw_* | `special/_waves.py` | [#32](https://github.com/jan-david-fischbach/treax/issues/32) [3.3] | ⬜ |
 | `special/_waves.pyx:587-650` vpw_* | `special/_waves.py` | [#33](https://github.com/jan-david-fischbach/treax/issues/33) [3.4] | ⬜ |
 | `special/_waves.pyx:438-565` tl_vsw_* | `special/_translation.py` | [#34](https://github.com/jan-david-fischbach/treax/issues/34) [3.5] | ✅ (tl_vsw_A/B/rA/rB, `*_table` (static C tensor, scan over p); D5) |
-| `special/_waves.pyx:567-585` tl_vcw* | `special/_translation.py` | [#35](https://github.com/jan-david-fischbach/treax/issues/35) [3.6] | ⬜ |
+| `special/_waves.pyx:567-585` tl_vcw* | `special/_translation.py` | [#35](https://github.com/jan-david-fischbach/treax/issues/35) [3.6] | ✅ (tl_vcw, tl_vcw_r and `*_table` over (mu, m)) |
 | `special/_ufuncs.pyx`, `_gufuncs.pyx`, `cython_special.pyx` | not needed (the NumPy ufunc plumbing is replaced by broadcasting and vmap) | – | – |
 
 ## lattice (layer 1)

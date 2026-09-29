@@ -146,3 +146,68 @@ class TestProperties:
             jax.jit(lambda n: special.tl_vsw_A(n, 0, 1, 0, 1.0, 0.1, 0.2))(1)
         with pytest.raises(ValueError):
             special.tl_vsw_A(-1, 0, 1, 0, 1.0, 0.1, 0.2)
+
+
+# ============================================ vector cylindrical waves (#35)
+
+
+class TestTlVcw:
+    """treams' TestTlVcw, TestTlVcwr (tests/unit/test_special.py:1050-1062)."""
+
+    def test_zero_for_different_kz(self):
+        assert complex(special.tl_vcw(0, 0, 1, 0, 0.0, 0, 0)) == 0
+        assert complex(special.tl_vcw_r(0, 0, 1, 0, 0.0, 0, 0)) == 0
+
+    def test_values(self):
+        # treams compares exactly; AMOS vs our Hankel table differ in the last bit
+        ref = np.exp(11j) * complex(special.hankel1(1, 4.0))
+        assert complex(special.tl_vcw(1, 2, 1, 3, 4, 5, 6)) == pytest.approx(
+            ref, rel=1e-15
+        )
+        ref = np.exp(11j) * float(special.jv(1, 4.0))
+        assert complex(special.tl_vcw_r(1, 2, 1, 3, 4, 5, 6)) == pytest.approx(
+            ref, rel=1e-15
+        )
+
+    @pytest.mark.parametrize("regular", [False, True])
+    def test_table_matches_elementwise(self, regular):
+        s = "_r" if regular else ""
+        tab = getattr(special, f"tl_vcw{s}_table")(
+            4, 0.3, 2.5 + 0.1j * (not regular), 0.7, -1.2
+        )
+        m = np.arange(-4, 5)
+        ref = getattr(special, f"tl_vcw{s}")(
+            0.3, m[:, None], 0.3, m[None, :], 2.5 + 0.1j * (not regular), 0.7, -1.2
+        )
+        assert_allclose_c(tab, ref, rtol=1e-15, atol=0)
+
+    @pytest.mark.oracle
+    def test_oracle(self):
+        ts = pytest.importorskip("treams.special")
+        rng = np.random.default_rng(35)
+        m = np.arange(-6, 7)
+        for _ in range(5):
+            kz, phi, z = rng.uniform(-1, 1, 3)
+            krr = rng.uniform(0.1, 20) + 0.3j
+            ref = ts.tl_vcw(kz, m[:, None], kz, m[None, :], krr, phi, z)
+            assert_allclose_c(special.tl_vcw_table(6, kz, krr, phi, z), ref, **TOL)
+            ref = ts.tl_vcw_r(kz, m[:, None], kz, m[None, :], krr.real, phi, z)
+            assert_allclose_c(
+                special.tl_vcw_r_table(6, kz, krr.real, phi, z), ref, **TOL
+            )
+
+    def test_identity_at_zero(self):
+        out = np.asarray(special.tl_vcw_r_table(3, 0.4, 0.0, 0.2, 0.0))
+        np.testing.assert_allclose(out, np.eye(7), atol=1e-15)
+
+    def test_transformations(self):
+        rng = np.random.default_rng(7)
+        krr = jnp.asarray(rng.uniform(1, 5, (2, 3)) + 0.1j)
+        kz, phi, z = (jnp.asarray(rng.uniform(-1, 1, (3,))) for _ in range(3))
+        check_transformations(
+            lambda r, a, p, zz: special.tl_vcw_table(3, a, r, p, zz),
+            (krr, kz, phi, z),
+            k_axis_arg=0,
+            vmap_argnums=0,
+            grad_argnums=(1, 2, 3),
+        )

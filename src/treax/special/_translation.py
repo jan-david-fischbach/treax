@@ -1,4 +1,8 @@
-r"""Translation coefficients of vector spherical waves (issue #34 [3.5]).
+r"""Translation coefficients of vector spherical (#34 [3.5]) and cylindrical waves.
+
+Cylindrical waves (#35 [3.6], ``_waves.pyx:567-585``) are at the end of the module.
+
+Spherical waves:
 
 Port of ``treams/special/_waves.pyx:438-565`` (``_tl_vsw_helper``, ``tl_vsw_A``,
 ``tl_vsw_B``, ``tl_vsw_rA``, ``tl_vsw_rB``). For modes ``(lambda, mu)`` (rows) and
@@ -38,13 +42,19 @@ from math import lgamma
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.typing import ArrayLike
 
+from treax.special._bessel_cyl import hankel1_table, jv_table
 from treax.special._bessel_sph import spherical_hankel1_table, spherical_jn_table
 from treax.special._legendre import lpmv_table
 from treax.special._recurrence import check_order
 from treax.special._wigner3j import wigner3j_table
 
 __all__ = [
+    "tl_vcw",
+    "tl_vcw_r",
+    "tl_vcw_r_table",
+    "tl_vcw_table",
     "tl_vsw_A",
     "tl_vsw_A_table",
     "tl_vsw_B",
@@ -288,3 +298,123 @@ tl_vsw_A.__doc__ = _elem_doc("A", "tl_vsw_A (_waves.pyx:458)")
 tl_vsw_B.__doc__ = _elem_doc("B", "tl_vsw_B (_waves.pyx:510)")
 tl_vsw_rA.__doc__ = _elem_doc("A", "tl_vsw_rA (_waves.pyx:484)")
 tl_vsw_rB.__doc__ = _elem_doc("B", "tl_vsw_rB (_waves.pyx:539)")
+
+
+# ------------------------------------------------- vector cylindrical waves
+#
+# treams/special/_waves.pyx:567-585: for modes (kz1, mu) (rows) and (kz2, m)
+# (columns), 0 unless kz1 == kz2, else Z_{m - mu}(krr) exp(i ((m - mu) phi + kz z))
+# with Z = H^(1) (singular) or J (regular). The table is over mu, m in
+# [-mmax, mmax] for one kz: it gathers one Bessel table of orders -2 mmax .. 2 mmax.
+
+
+def _vcw_table(mmax, kz, krr, phi, z, regular):
+    mmax = check_order(mmax, "mmax")
+    krr = jnp.asarray(krr)
+    if regular:
+        t = jv_table(2 * mmax, krr.astype(jnp.result_type(krr.dtype, float)))
+    else:
+        t = hankel1_table(2 * mmax, krr.astype(jnp.result_type(krr.dtype, complex)))
+    m = np.arange(-mmax, mmax + 1)
+    d = m[None, :] - m[:, None]  # rows mu, columns m
+    kz, phi, z = (jnp.asarray(a) for a in (kz, phi, z))
+    phase = jnp.exp(1j * (d * phi[..., None, None] + (kz * z)[..., None, None]))
+    return t[..., d + 2 * mmax] * phase
+
+
+def tl_vcw_table(mmax: int, kz: ArrayLike, krr: ArrayLike, phi: ArrayLike, z):
+    """Singular translation coefficients of vector cylindrical waves (one ``kz``).
+
+    Table version of ``treams.special.tl_vcw`` (_waves.pyx:567-575) for all
+    ``mu, m = -mmax .. mmax`` with ``kz1 = kz2 = kz``:
+    ``H^(1)_{m - mu}(krr) exp(i ((m - mu) phi + kz z))``.
+
+    Args:
+        mmax: Static maximal order ``>= 0``.
+        kz: Wave vector z component. All arguments broadcast (for example a leading
+            ``K`` axis).
+        krr: Radial argument ``k_rho rho`` of the translation (complex).
+        phi: Azimuth of the translation.
+        z: z component of the translation.
+
+    Returns:
+        Complex array ``(*shape, 2 mmax + 1, 2 mmax + 1)``; rows ``mu``, columns ``m``.
+    """
+    return _vcw_table(mmax, kz, krr, phi, z, False)
+
+
+def tl_vcw_r_table(mmax: int, kz: ArrayLike, krr: ArrayLike, phi: ArrayLike, z):
+    """Regular translation coefficients of vector cylindrical waves (one ``kz``).
+
+    Table version of ``treams.special.tl_vcw_r`` (_waves.pyx:578-585) with ``J``
+    instead of ``H^(1)``; see :func:`tl_vcw_table`.
+
+    Args:
+        mmax: Static maximal order ``>= 0``.
+        kz: Wave vector z component. All arguments broadcast.
+        krr: Radial argument ``k_rho rho`` of the translation (real or complex).
+        phi: Azimuth of the translation.
+        z: z component of the translation.
+
+    Returns:
+        Complex array ``(*shape, 2 mmax + 1, 2 mmax + 1)``; rows ``mu``, columns ``m``.
+    """
+    return _vcw_table(mmax, kz, krr, phi, z, True)
+
+
+def _vcw_elementwise(kz1, mu, kz2, m, krr, phi, z, regular):
+    mu = _static_ints(mu, "mu")
+    m = _static_ints(m, "m")
+    args = [jnp.asarray(a) for a in (kz1, kz2, krr, phi, z)]
+    shape = np.broadcast_shapes(mu.shape, m.shape, *(a.shape for a in args))
+    d = np.broadcast_to(m - mu, shape)
+    dmax = int(np.abs(d).max(initial=0))
+    kz1, kz2, krr, phi, z = (jnp.broadcast_to(a, shape) for a in args)
+    if regular:
+        t = jv_table(dmax, krr.astype(jnp.result_type(krr.dtype, float)))
+    else:
+        t = hankel1_table(dmax, krr.astype(jnp.result_type(krr.dtype, complex)))
+    g = jnp.take_along_axis(t, jnp.asarray(d + dmax)[..., None], -1)[..., 0]
+    val = g * jnp.exp(1j * (d * phi + kz1 * z))
+    return jnp.where(kz1 == kz2, val, jnp.zeros((), val.dtype))
+
+
+def tl_vcw(kz1, mu, kz2, m, krr, phi, z):
+    """Singular translation coefficient of vector cylindrical waves (treams API).
+
+    Port of ``treams.special.tl_vcw`` (_waves.pyx:567-575): 0 unless ``kz1 == kz2``,
+    else ``H^(1)_{m - mu}(krr) exp(i ((m - mu) phi + kz1 z))``.
+
+    Args:
+        kz1: z component of the wave vector of the ``mu`` mode.
+        mu: Static integer order(s).
+        kz2: z component of the wave vector of the ``m`` mode.
+        m: Static integer order(s).
+        krr: Radial argument (complex).
+        phi: Azimuth of the translation.
+        z: z component of the translation.
+
+    Returns:
+        Complex array with the broadcast shape of all arguments.
+    """
+    return _vcw_elementwise(kz1, mu, kz2, m, krr, phi, z, False)
+
+
+def tl_vcw_r(kz1, mu, kz2, m, krr, phi, z):
+    """Regular translation coefficient of vector cylindrical waves (treams API).
+
+    Port of ``treams.special.tl_vcw_r`` (_waves.pyx:578-585), with ``J_{m - mu}``.
+
+    Args:
+        kz1: z component of the wave vector of the ``mu`` mode.
+        mu: Static integer order(s).
+        kz2: z component of the wave vector of the ``m`` mode.
+        m: Static integer order(s).
+        krr: Radial argument (real or complex).
+        phi: Azimuth of the translation.
+        z: z component of the translation.
+
+    Returns:
+        Complex array with the broadcast shape of all arguments.
+    """
+    return _vcw_elementwise(kz1, mu, kz2, m, krr, phi, z, True)

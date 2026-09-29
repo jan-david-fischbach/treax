@@ -94,6 +94,10 @@ from treax.special._misc import (
     safe_where,
 )
 from treax.special._translation import (
+    tl_vcw,
+    tl_vcw_r,
+    tl_vcw_r_table,
+    tl_vcw_table,
     tl_vsw_A,
     tl_vsw_A_table,
     tl_vsw_B,
@@ -169,6 +173,10 @@ __all__ = [
     "spherical_yn_table",
     "tau_fun",
     "tau_fun_table",
+    "tl_vcw",
+    "tl_vcw_r",
+    "tl_vcw_r_table",
+    "tl_vcw_table",
     "tl_vsw_A",
     "tl_vsw_A_table",
     "tl_vsw_B",
