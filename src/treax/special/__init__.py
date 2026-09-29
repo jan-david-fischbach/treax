@@ -49,7 +49,24 @@ from treax.special._bessel_sph import (
     spherical_yn_d_table,
     spherical_yn_table,
 )
-from treax.special._coord import car2sph, sph2car
+from treax.special._coord import (
+    car2cyl,
+    car2pol,
+    car2sph,
+    cyl2car,
+    cyl2sph,
+    pol2car,
+    sph2car,
+    sph2cyl,
+    vcar2cyl,
+    vcar2pol,
+    vcar2sph,
+    vcyl2car,
+    vcyl2sph,
+    vpol2car,
+    vsph2car,
+    vsph2cyl,
+)
 from treax.special._erf import erfc, wofz
 from treax.special._expint import exp1
 from treax.special._integrals import incgamma, incgamma_table
@@ -73,8 +90,12 @@ from treax.special._misc import (
 )
 
 __all__ = [
+    "car2cyl",
+    "car2pol",
     "car2sph",
     "csqrt",
+    "cyl2car",
+    "cyl2sph",
     "erfc",
     "exp1",
     "factorial_ratio_sqrt",
@@ -98,9 +119,11 @@ __all__ = [
     "minusonepow",
     "pi_fun",
     "pi_fun_table",
+    "pol2car",
     "safe_div",
     "safe_where",
     "sph2car",
+    "sph2cyl",
     "sph_harm",
     "sph_harm_table",
     "spherical_hankel1",
@@ -121,6 +144,14 @@ __all__ = [
     "spherical_yn_table",
     "tau_fun",
     "tau_fun_table",
+    "vcar2cyl",
+    "vcar2pol",
+    "vcar2sph",
+    "vcyl2car",
+    "vcyl2sph",
+    "vpol2car",
+    "vsph2car",
+    "vsph2cyl",
     "wofz",
     "yv",
     "yv_d",
