@@ -19,7 +19,7 @@ Update the status column in the PR that closes the issue.
 | `special/_wignerd.pyx` | `special/_wignerd.py` | [#26](https://github.com/jan-david-fischbach/treax/issues/26) [2.9] | ⬜ |
 | `special/_integrals.pyx:55-254` intkambe | `special/_integrals.py` | [#27](https://github.com/jan-david-fischbach/treax/issues/27) [2.10] | ✅ (intkambe, intkambe_table, custom_jvp; D4, D23-D25) |
 | `special/_waves.pyx:158-197` vsh_X/Y/Z | `special/_waves.py` | [#30](https://github.com/jan-david-fischbach/treax/issues/30) [3.1] | ✅ (vsh_X/Y/Z and `*_table`; D27) |
-| `special/_waves.pyx:200-293` vsw_* | `special/_waves.py` | [#31](https://github.com/jan-david-fischbach/treax/issues/31) [3.2] | ⬜ |
+| `special/_waves.pyx:200-293` vsw_* | `special/_waves.py` | [#31](https://github.com/jan-david-fischbach/treax/issues/31) [3.2] | ✅ (vsw_M/N/A, rM/rN/rA and `*_table` with K batch; D1) |
 | `special/_waves.pyx:296-390` vcw_* | `special/_waves.py` | [#32](https://github.com/jan-david-fischbach/treax/issues/32) [3.3] | ⬜ |
 | `special/_waves.pyx:587-650` vpw_* | `special/_waves.py` | [#33](https://github.com/jan-david-fischbach/treax/issues/33) [3.4] | ⬜ |
 | `special/_waves.pyx:438-565` tl_vsw_* | `special/_translation.py` | [#34](https://github.com/jan-david-fischbach/treax/issues/34) [3.5] | ⬜ |

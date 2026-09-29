@@ -160,3 +160,154 @@ class TestTransformations:
                 lambda t: jnp.sum(jnp.abs(special.vsh_X_table(4, t, 0.3)) ** 2)
             )(jnp.asarray(th))
             assert np.isfinite(float(g))
+
+
+# ================================================== vector spherical waves (#31)
+
+WAVES = {
+    n: getattr(special, f"vsw_{n}_table") for n in ("M", "rM", "N", "rN", "A", "rA")
+}
+
+
+class TestVswTreamsUnit:
+    """treams' TestVswM ... TestVswrA (tests/unit/test_special.py:760-880)."""
+
+    pre = -1j * np.sqrt(15 / (2 * 3 * 8 * np.pi)) * np.exp(1j)
+
+    def test_m(self):
+        z = 4 + 1j
+        h = special.spherical_hankel1(2, z)
+        expect = h * self.pre * np.array([0, 1j * np.cos(2), -np.cos(4)])
+        assert (
+            np.sum(np.abs(np.asarray(special.vsw_M(2, 1, z, 2.0, 1.0)) - expect)) < EPS
+        )
+
+    def test_rm(self):
+        np.testing.assert_array_equal(special.vsw_rM(1, 0, 0.0, 0.0, 0.0), [0, 0, 0])
+        z = 4 + 1j
+        j = special.spherical_jn(2, z)
+        expect = j * self.pre * np.array([0, 1j * np.cos(2), -np.cos(4)])
+        assert (
+            np.sum(np.abs(np.asarray(special.vsw_rM(2, 1, z, 2.0, 1.0)) - expect)) < EPS
+        )
+
+    @pytest.mark.parametrize("regular", [False, True])
+    def test_n(self, regular):
+        z = 4 + 1j
+        if regular:
+            f, fd, wave = special.spherical_jn, special.spherical_jn_d, special.vsw_rN
+        else:
+            f, fd = special.spherical_hankel1, special.spherical_hankel1_d
+            wave = special.vsw_N
+        v, vd = complex(f(2, z)), complex(fd(2, z))
+        pre = -1j * np.sqrt(5 / (16 * np.pi)) * np.exp(1j)
+        expect = pre * np.array(
+            [
+                6 * v / z * np.sin(2) * np.cos(2),
+                np.cos(4) * (vd + v / z),
+                1j * np.cos(2) * (vd + v / z),
+            ]
+        )
+        assert np.sum(np.abs(np.asarray(wave(2, 1, z, 2.0, 1.0)) - expect)) < EPS
+
+    def test_rn_at_zero(self):
+        c = 1j / np.sqrt(6 * np.pi)
+        expect = [c * np.cos(1), -c * np.sin(1), 0]
+        assert (
+            np.sum(np.abs(np.asarray(special.vsw_rN(1, 0, 0.0, 1.0, 0.0)) - expect))
+            < 1e-15
+        )
+
+    @pytest.mark.parametrize("regular", [False, True])
+    def test_a(self, regular):
+        pre = "r" if regular else ""
+        a = getattr(special, f"vsw_{pre}A")
+        n = getattr(special, f"vsw_{pre}N")(5, 4, 3.0, 2.0, 1.0)
+        m = getattr(special, f"vsw_{pre}M")(5, 4, 3.0, 2.0, 1.0)
+        assert_allclose_c(a(5, 4, 3.0, 2.0, 1.0, 1), (n + m) * np.sqrt(0.5), rtol=1e-15)
+        assert_allclose_c(a(5, 4, 3.0, 2.0, 1.0, 0), (n - m) * np.sqrt(0.5), rtol=1e-15)
+
+
+class TestVswGolden:
+    @pytest.mark.parametrize("name", ["M", "N", "A", "rM", "rN", "rA"])
+    def test_tables(self, name):
+        g = load_golden("vsw")
+        kr = g["kr_reg"] if name.startswith("r") else g["kr"]
+        out = WAVES[name](int(g["lmax"]), kr, g["theta"], g["phi"])
+        assert_allclose_c(out, g[name], **TOL)
+
+    def test_scalar(self):
+        g = load_golden("vsw")
+        l, m = lm(int(g["lmax"]))  # noqa: E741
+        b = (slice(None), None, None)
+        out = special.vsw_N(l, m, g["kr"][b], g["theta"][b], g["phi"][b])
+        assert_allclose_c(out, g["N"], **TOL)
+        out = special.vsw_rA(l, m, g["kr_reg"][b], g["theta"][b], g["phi"][b], 1)
+        assert_allclose_c(out, g["rA"][:, 1], **TOL)
+
+
+@pytest.mark.oracle
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_vsw_oracle_random():
+    ts = pytest.importorskip("treams.special")
+    rng = np.random.default_rng(31)
+    kr = rng.uniform(0.1, 20, 10) + 1j * rng.uniform(0, 2, 10)
+    theta = rng.uniform(0, np.pi, 10)
+    phi = rng.uniform(-np.pi, np.pi, 10)
+    l, m = lm(12)  # noqa: E741
+    inside = ((np.abs(m) <= l) & (l > 0))[..., None]
+    b = (slice(None), None, None)
+    for name in ("M", "rN"):
+        with np.errstate(all="ignore"):
+            ref = getattr(ts, f"vsw_{name}")(l, m, kr[b], theta[b], phi[b])
+        ref = np.where(inside, ref, 0)
+        assert_allclose_c(WAVES[name](12, kr, theta, phi), ref, **TOL)
+
+
+class TestVswProperties:
+    def test_d1_l0_zero(self):
+        # D1: treams' vsw_rN(0, 0, ...) is NaN; all l = 0 waves are 0 here
+        for name in WAVES:
+            out = np.asarray(WAVES[name](2, 1.3, 0.4, 0.2))
+            np.testing.assert_array_equal(out[..., 0, :, :], 0)
+
+    def test_regular_finite_at_origin(self):
+        for name in ("rM", "rN", "rA"):
+            out = np.asarray(WAVES[name](6, 0.0, 0.7, 0.3))
+            assert np.all(np.isfinite(out))
+        # only l = 1 of rN survives at kr = 0
+        rn = np.asarray(WAVES["rN"](6, 0.0, 0.7, 0.3))
+        assert np.abs(rn[2:]).max() == 0
+
+    def test_k_axis_shares_angles(self):
+        # kr (K, P), angles (P,) -> (K, P, L+1, 2L+1, 3)
+        kr = np.array([[1.0, 2.0, 3.0], [1.5 + 0.1j, 2.5, 0.5]])
+        theta = np.array([0.3, 1.2, 2.0])
+        phi = np.array([0.1, -0.4, 2.2])
+        out = special.vsw_N_table(4, kr, theta, phi)
+        assert out.shape == (2, 3, 5, 9, 3)
+        for k in range(2):
+            assert_allclose_c(
+                out[k], special.vsw_N_table(4, kr[k], theta, phi), rtol=0, atol=0
+            )
+        assert special.vsw_A_table(4, kr, theta, phi).shape == (2, 3, 2, 5, 9, 3)
+
+    @pytest.mark.parametrize("name", ["M", "N", "rA"])
+    def test_transformations(self, name):
+        rng = np.random.default_rng(2)
+        kr = jnp.asarray(rng.uniform(0.5, 6, (3, 4)))
+        theta = jnp.asarray(rng.uniform(0.2, 2.9, (4,)))
+        phi = jnp.asarray(rng.uniform(-3, 3, (4,)))
+        check_transformations(
+            lambda k, t, p: WAVES[name](4, k, t, p),
+            (kr, theta, phi),
+            k_axis_arg=0,
+            vmap_argnums=0,
+            grad_argnums=(0, 1, 2),
+        )
+
+    def test_grad_regular_at_origin(self):
+        g = jax.grad(
+            lambda k: jnp.sum(jnp.abs(special.vsw_rN_table(3, k, 0.5, 0.2)) ** 2)
+        )(jnp.asarray(0.0))
+        assert np.isfinite(float(g))

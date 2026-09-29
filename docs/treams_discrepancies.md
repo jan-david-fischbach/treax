@@ -7,7 +7,7 @@ entries when they find new cases.
 
 | id | where (treams) | treams behaviour | treax decision | status |
 |---|---|---|---|---|
-| D1 | `special/_waves.pyx:234-262` `vsw_N`, `vsw_rN` at l = 0 | `vsw_N(0,0,...)` returns 0, but `vsw_rN(0,0,...)` returns NaN (it evaluates `spherical_jn(-1, x)`). Verified. | deviate: return 0 for both (no l = 0 vector wave) | open |
+| D1 | `special/_waves.pyx:234-262` `vsw_N`, `vsw_rN` at l = 0 | `vsw_N(0,0,...)` returns 0, but `vsw_rN(0,0,...)` returns NaN (it evaluates `spherical_jn(-1, x)`). Verified. | deviate: return 0 for both (no l = 0 vector wave). Test: `tests/unit/test_special_waves.py::TestVswProperties::test_d1_l0_zero` | decided (#31) |
 | D2 | `cw.pyx:230` `_crotate` | condition `(pol == qol) and (pol == 0 or qol == 1)` looks suspicious but is redundant (pol == qol ∈ {0, 1}), so it is harmless | reproduce (no issue) | reviewed |
 | D3 | `special/_integrals.pyx:18` `incgamma` | real dtype with negative z and half-integer n gives NaN (real sqrt); complex input gives the value. Verified: `incgamma(0.5, -2.0)` → nan | reproduce (real in → real out, NaN), document | open |
 | D4 | `special/_integrals.pyx:55-95` `_intkambe_m1/_m3` | the series is truncated at a fixed 21 terms (TODO in the source); accuracy drops for small η. Verified against mpmath quadrature: treams loses 2.6e-8 at η = 0.35 and 2.8e-5 at η = 0.3 (the series converges like the exponential series of 1/(2η²)) | deviate: static `nterms` (default 48, 1e-15 for \|η\| >= 0.25). Test: `tests/unit/test_special_intkambe.py::TestSpecialValues::test_nterms_convergence` | decided (#27) |

@@ -476,6 +476,39 @@ def vsh():
     return out
 
 
+@generator
+def vsw():
+    """special/_waves.pyx:200-293 vector spherical waves for l <= 8 (#31).
+
+    ``kr`` complex and real (including 0 for the regular waves), real and complex
+    theta. Entries with |m| > l or l = 0 are set to 0 (treams: NaN, D1, D27).
+    """
+    rng = np.random.default_rng(31)
+    lmax = 8
+    l = np.arange(lmax + 1)[:, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :]
+    n = 12
+    kr = np.concatenate(
+        [rng.uniform(0.1, 15, n - 4), [0.5 + 0.2j, 3 + 1j, 8 - 0.5j, 1e-3]]
+    )
+    kr_reg = np.concatenate([kr[:-1], [0.0]])
+    theta = np.concatenate([rng.uniform(-1, 7, n - 3), [0.0, np.pi, 0.7 + 0.3j]])
+    phi = rng.uniform(-np.pi, np.pi, n)
+    inside = ((np.abs(m) <= l) & (l > 0))[..., None]
+    out = {"lmax": np.array(lmax), "kr": kr, "kr_reg": kr_reg, "theta": theta}
+    out["phi"] = phi
+    b = (slice(None), None, None)
+    with np.errstate(all="ignore"):
+        for name, k in (("M", kr), ("N", kr), ("rM", kr_reg), ("rN", kr_reg)):
+            f = getattr(treams.special, f"vsw_{name}")
+            out[name] = np.where(inside, f(l, m, k[b], theta[b], phi[b]), 0)
+        for name, k in (("A", kr), ("rA", kr_reg)):
+            f = getattr(treams.special, f"vsw_{name}")
+            val = [f(l, m, k[b], theta[b], phi[b], p) for p in (0, 1)]
+            out[name] = np.where(inside, np.stack(val, 1), 0)
+    return out
+
+
 #: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
 INCGAMMA_ORDERS_INT = np.arange(-12, 4)
 INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5

@@ -37,3 +37,34 @@ CASES = [
         treams_max_evals=2_000_000,
     )
 ]
+
+
+def _args_vsw(k, p, lmax):
+    rng = np.random.default_rng(0)
+    kr = rng.uniform(0.5, 20, (k, p)) + 0.1j
+    return (lmax, kr, rng.uniform(0, np.pi, p), rng.uniform(-np.pi, np.pi, p))
+
+
+def _treams_vsw(lmax, kr, theta, phi):
+    import treams.special
+
+    l = np.arange(lmax + 1)[:, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :]
+    b = (..., None, None)
+    with np.errstate(all="ignore"):
+        return treams.special.vsw_N(l, m, kr[b], theta[b], phi[b])
+
+
+CASES.append(
+    Case(
+        name="special.vsw_N_table",
+        make_inputs=_args_vsw,
+        treax_fn=special.vsw_N_table,
+        treams_fn=_treams_vsw,
+        grid=dict(k=[1, 64], p=[100, 1_000], lmax=[6, 15]),
+        quick_grid=dict(k=[1], p=[100], lmax=[6]),
+        static_argnums=(0,),
+        evals=lambda k, p, lmax: k * p * (lmax + 1) * (2 * lmax + 1),
+        treams_max_evals=2_000_000,
+    )
+)
