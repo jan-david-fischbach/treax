@@ -218,6 +218,54 @@ def bessel_sph():
     return out
 
 
+def bessel_cyl_inputs():
+    """Arguments for the cylindrical Bessel golden data (#23), shared with the tests.
+
+    Random |z| in [1e-6, 1e3] in all four quadrants with |Im z| <= 60, plus the real
+    axis (both signs of zero imaginary part), the imaginary axis, small |z| and z = 0.
+    """
+    rng = np.random.default_rng(23)
+    r = 10.0 ** rng.uniform(-6, 3, 64)
+    th = rng.uniform(-np.pi, np.pi, 64)
+    z = r * np.exp(1j * th)
+    z = z[np.abs(z.imag) <= 60]
+    edge = [
+        2 + 1j, 3 + 4j, 4 + 1j, 0.5, 3.0, 25.0, 80.0, -2.0, -7.5, 1e-3, 1e-6, 0j,
+        complex(-2, 0.0), complex(-2, -0.0), complex(3, -0.0), 20j, -20j, 5 - 45j,
+        -60 + 30j, 1e-5 + 1e-5j, 61 + 20j, 500 + 200j, -500 - 1j,
+    ]  # fmt: skip
+    return np.concatenate([z, np.array(edge, dtype=complex)])
+
+
+@generator
+def bessel_cyl():
+    """special/_bessel.pyx:13-62 jv_d etc.; scipy jv/yv/hankel1/2 (re-exported)."""
+    z = bessel_cyl_inputs()
+    mmax = 30
+    m = np.arange(-mmax, mmax + 1)
+    zc = z[:, None]
+    x = np.array(
+        [0.0, 0.5, 3.0, 25.0, 80.0, -2.0, -7.5, 1e-3, 1e-6, 150.0, -0.0]
+    )[:, None]  # fmt: skip
+    out = {"z": z, "x": x[:, 0], "mmax": np.array(mmax)}
+    sp = treams.special
+    with np.errstate(all="ignore"):
+        for name, f in [
+            ("jv", sp.jv),
+            ("yv", sp.yv),
+            ("jv_d", sp.jv_d),
+            ("yv_d", sp.yv_d),
+            ("h1", sp.hankel1),
+            ("h2", sp.hankel2),
+            ("h1_d", sp.hankel1_d),
+            ("h2_d", sp.hankel2_d),
+        ]:
+            out[name] = np.asarray(f(m, zc), dtype=complex)
+        for name, f in [("jv", sp.jv), ("yv", sp.yv), ("jv_d", sp.jv_d), ("yv_d", sp.yv_d)]:
+            out[f"{name}_real"] = np.asarray(f(m, x), dtype=float)
+    return out
+
+
 def exp1_edge_inputs():
     """Edge inputs for E1 (#20): pole, both sides of the cut, large |z|, overflow."""
     return np.array(

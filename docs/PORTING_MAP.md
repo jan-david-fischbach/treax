@@ -13,7 +13,7 @@ Update the status column in the PR that closes the issue.
 | scipy `exp1` (complex) | `special/_expint.py` | [#20](https://github.com/jan-david-fischbach/treax/issues/20) [2.3] | ✅ (exp1) |
 | `special/_integrals.pyx:18` incgamma | `special/_integrals.py` | [#21](https://github.com/jan-david-fischbach/treax/issues/21) [2.4] | ⬜ |
 | `special/_bessel.pyx:34-56` spherical_hankel1/2(_d); scipy spherical_jn/yn | `special/_bessel_sph.py` (+ shared `special/_recurrence.py`) | [#22](https://github.com/jan-david-fischbach/treax/issues/22) [2.5] | ✅ (values, derivatives, tables, custom_jvp) |
-| `special/_bessel.pyx:13-62` hankel1_d …; scipy jv/yv/hankel1/2 | `special/_bessel_cyl.py` | [#23](https://github.com/jan-david-fischbach/treax/issues/23) [2.6] | ⬜ |
+| `special/_bessel.pyx:13-62` hankel1_d …; scipy jv/yv/hankel1/2 | `special/_bessel_cyl.py` (+ shared `special/_recurrence.py`) | [#23](https://github.com/jan-david-fischbach/treax/issues/23) [2.6] | ✅ (values, derivatives, tables, custom_jvp) |
 | `special/_waves.pyx:30-155` clpmv, csph_harm, lpmv, sph_harm, pi_fun, tau_fun | `special/_legendre.py` | [#24](https://github.com/jan-david-fischbach/treax/issues/24) [2.7] | ⬜ |
 | `special/_wigner3j.pyx` | `special/_wigner3j.py` | [#25](https://github.com/jan-david-fischbach/treax/issues/25) [2.8] | ⬜ |
 | `special/_wignerd.pyx` | `special/_wignerd.py` | [#26](https://github.com/jan-david-fischbach/treax/issues/26) [2.9] | ⬜ |
