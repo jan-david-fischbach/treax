@@ -115,6 +115,12 @@ from treax.special._wigner3j import (
     wigner3j_sparse,
     wigner3j_table,
 )
+from treax.special._wignerd import (
+    wignerd,
+    wignerd_table,
+    wignersmalld,
+    wignersmalld_table,
+)
 
 __all__ = [
     "car2cyl",
@@ -199,6 +205,10 @@ __all__ = [
     "wigner3j_sparse",
     "wigner3j_table",
     "Wigner3jCOO",
+    "wignerd",
+    "wignerd_table",
+    "wignersmalld",
+    "wignersmalld_table",
     "wofz",
     "yv",
     "yv_d",
