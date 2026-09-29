@@ -71,6 +71,13 @@ from treax.special._misc import (
     safe_div,
     safe_where,
 )
+from treax.special._wigner3j import (
+    Wigner3jCOO,
+    wigner3j,
+    wigner3j_j3,
+    wigner3j_sparse,
+    wigner3j_table,
+)
 from treax.special._wignerd import (
     wignerd,
     wignerd_table,
@@ -127,6 +134,11 @@ __all__ = [
     "spherical_yn_table",
     "tau_fun",
     "tau_fun_table",
+    "wigner3j",
+    "wigner3j_j3",
+    "wigner3j_sparse",
+    "wigner3j_table",
+    "Wigner3jCOO",
     "wignerd",
     "wignerd_table",
     "wignersmalld",
