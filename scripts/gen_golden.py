@@ -38,10 +38,40 @@ def generator(fn):
 
 @generator
 def coord():
-    car = np.random.default_rng(42).normal(size=(64, 3))
+    """special/_coord.pyx point and vector transforms (#29), incl. origin and axes."""
+    rng = np.random.default_rng(42)
+    car = rng.normal(size=(64, 3))
     car[0] = 0.0
     car[1] = [0.0, 0.0, -1.0]
-    return {"car": car, "car2sph": treams.special.car2sph(car)}
+    car[2] = [0.0, 0.0, 2.0]
+    car[3] = [-1.5, 0.0, 0.3]
+    car[4] = [-1.5, -0.0, 0.3]
+    vec = rng.normal(size=(64, 3)) + 1j * rng.normal(size=(64, 3))
+    vec_real = rng.normal(size=(64, 3))
+    sp = treams.special
+    cyl = sp.car2cyl(car)
+    sph = sp.car2sph(car)
+    pol = sp.car2pol(car[:, :2])
+    out = {"car": car, "vec": vec, "vec_real": vec_real}
+    for name in ("car2sph", "car2cyl", "cyl2car", "cyl2sph", "sph2car", "sph2cyl"):
+        src = {"car": car, "cyl": cyl, "sph": sph}[name[:3]]
+        out[name] = getattr(sp, name)(src)
+    out["car2pol"] = pol
+    out["pol2car"] = sp.pol2car(pol)
+    for name in (
+        "vcar2cyl",
+        "vcar2sph",
+        "vcyl2car",
+        "vcyl2sph",
+        "vsph2car",
+        "vsph2cyl",
+    ):
+        pos = {"car": car, "cyl": cyl, "sph": sph}[name[1:4]]
+        out[name] = getattr(sp, name)(vec, pos)
+        out[name + "_real"] = getattr(sp, name)(vec_real, pos)
+    out["vcar2pol"] = sp.vcar2pol(vec[:, :2], car[:, :2])
+    out["vpol2car"] = sp.vpol2car(vec[:, :2], pol)
+    return out
 
 
 def _erfc_points():

@@ -8,7 +8,7 @@ Update the status column in the PR that closes the issue.
 | treams | treax | issue | status |
 |---|---|---|---|
 | `special/_misc.pyx` minusonepow, ipow, fused math | `special/_misc.py` | [#18](https://github.com/jan-david-fischbach/treax/issues/18) [2.1] | ✅ (minusonepow, ipow, factorial_ratio_sqrt, csqrt, safe_where, safe_div; fused sin/cos/exp/pow/abs are `jnp.*`) |
-| `special/_coord.pyx`, `_gufuncs.pyx:485-1091` (car2sph …, vcar2sph …) | `special/_coord.py` | [#29](https://github.com/jan-david-fischbach/treax/issues/29) [2.12] | 🟡 (car2sph, sph2car) |
+| `special/_coord.pyx`, `_gufuncs.pyx:485-1091` (car2sph …, vcar2sph …) | `special/_coord.py` | [#29](https://github.com/jan-david-fischbach/treax/issues/29) [2.12] | ✅ (all 8 point and 8 vector transforms) |
 | scipy `erfc` (complex), used in `_integrals.pyx:49, 101-137` | `special/_erf.py` (erfc, wofz) | [#19](https://github.com/jan-david-fischbach/treax/issues/19) [2.2] | ✅ |
 | scipy `exp1` (complex) | `special/_expint.py` | [#20](https://github.com/jan-david-fischbach/treax/issues/20) [2.3] | ✅ (exp1) |
 | `special/_integrals.pyx:18` incgamma | `special/_integrals.py` | [#21](https://github.com/jan-david-fischbach/treax/issues/21) [2.4] | ✅ (incgamma, incgamma_table, custom_jvp) |
