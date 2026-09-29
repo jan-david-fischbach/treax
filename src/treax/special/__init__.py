@@ -69,7 +69,12 @@ from treax.special._coord import (
 )
 from treax.special._erf import erfc, wofz
 from treax.special._expint import exp1
-from treax.special._integrals import incgamma, incgamma_table
+from treax.special._integrals import (
+    incgamma,
+    incgamma_table,
+    intkambe,
+    intkambe_table,
+)
 from treax.special._legendre import (
     lpmv,
     lpmv_table,
@@ -116,6 +121,8 @@ __all__ = [
     "hankel2_table",
     "incgamma",
     "incgamma_table",
+    "intkambe",
+    "intkambe_table",
     "ipow",
     "jv",
     "jv_d",

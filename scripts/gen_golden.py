@@ -397,6 +397,35 @@ def legendre():
 
 
 @generator
+def intkambe():
+    """treams' intkambe (_integrals.pyx:55-254), orders -10..10 (#27).
+
+    Only where treams itself is accurate: 0.45 <= |eta| <= 0.9 (its 21-term series
+    loses digits for smaller eta, D4, and its downward recursion for larger eta, D23)
+    and Re(z eta) >= 0 (branch of its odd orders, D24).
+    """
+    rng = np.random.default_rng(27)
+    n = 80
+    z = rng.uniform(0.1, 8, n) * np.exp(1j * rng.uniform(-1.2, 1.2, n))
+    eta = rng.uniform(0.45, 0.9, n) * np.exp(1j * rng.uniform(-0.3, 0.3, n))
+    keep = np.real(z * eta) >= 0
+    z, eta = z[keep], eta[keep]
+    x = np.linspace(0.1, 8, 25)
+    eta_real = np.linspace(0.45, 0.9, 25)
+    orders = np.arange(-10, 11)
+    ik = treams.special.intkambe
+    return {
+        "orders": orders,
+        "z": z,
+        "eta": eta,
+        "complex": ik(orders[None, :], z[:, None], eta[:, None]),
+        "x": x,
+        "eta_real": eta_real,
+        "real": ik(orders[None, :], x[:, None], eta_real[:, None]),
+    }
+
+
+@generator
 def wigner3j():
     """special/_wigner3j.pyx: dense table for j1, j2 <= 5 (#25), plus random large j.
 
