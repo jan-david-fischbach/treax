@@ -485,6 +485,92 @@ def wigner3j():
 
 
 @generator
+def vsh():
+    """special/_waves.pyx:158-197 vsh_X/Y/Z tables for l <= 10 (#30), real and complex
+    theta. Entries with |m| > l are set to 0 (treams: NaN, D27).
+    """
+    rng = np.random.default_rng(30)
+    lmax = 10
+    l = np.arange(lmax + 1)[:, None, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :, None]
+    theta = np.concatenate([rng.uniform(-1, 7, 12), [0.0, np.pi, 1e-3]])
+    phi = rng.uniform(-np.pi, np.pi, theta.size)
+    theta_c = rng.normal(size=6) + 1j * rng.normal(size=6)
+    phi_c = rng.uniform(-np.pi, np.pi, 6)
+    out = {"lmax": np.array(lmax), "theta": theta, "phi": phi}
+    out.update(theta_c=theta_c, phi_c=phi_c)
+    inside = np.abs(m) <= l
+    with np.errstate(all="ignore"):
+        for name in "XYZ":
+            f = getattr(treams.special, f"vsh_{name}")
+            for tag, t, p in (("", theta, phi), ("_c", theta_c, phi_c)):
+                val = f(l[..., 0], m[..., 0], t[:, None, None], p[:, None, None])
+                out[name + tag] = np.where(inside, val, 0)
+    return out
+
+
+@generator
+def vsw():
+    """special/_waves.pyx:200-293 vector spherical waves for l <= 8 (#31).
+
+    ``kr`` complex and real (including 0 for the regular waves), real and complex
+    theta. Entries with |m| > l or l = 0 are set to 0 (treams: NaN, D1, D27).
+    """
+    rng = np.random.default_rng(31)
+    lmax = 8
+    l = np.arange(lmax + 1)[:, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :]
+    n = 12
+    kr = np.concatenate(
+        [rng.uniform(0.1, 15, n - 4), [0.5 + 0.2j, 3 + 1j, 8 - 0.5j, 1e-3]]
+    )
+    kr_reg = np.concatenate([kr[:-1], [0.0]])
+    theta = np.concatenate([rng.uniform(-1, 7, n - 3), [0.0, np.pi, 0.7 + 0.3j]])
+    phi = rng.uniform(-np.pi, np.pi, n)
+    inside = ((np.abs(m) <= l) & (l > 0))[..., None]
+    out = {"lmax": np.array(lmax), "kr": kr, "kr_reg": kr_reg, "theta": theta}
+    out["phi"] = phi
+    b = (slice(None), None, None)
+    with np.errstate(all="ignore"):
+        for name, k in (("M", kr), ("N", kr), ("rM", kr_reg), ("rN", kr_reg)):
+            f = getattr(treams.special, f"vsw_{name}")
+            out[name] = np.where(inside, f(l, m, k[b], theta[b], phi[b]), 0)
+        for name, k in (("A", kr), ("rA", kr_reg)):
+            f = getattr(treams.special, f"vsw_{name}")
+            val = [f(l, m, k[b], theta[b], phi[b], p) for p in (0, 1)]
+            out[name] = np.where(inside, np.stack(val, 1), 0)
+    return out
+
+
+@generator
+def vcw():
+    """special/_waves.pyx:296-390 vector cylindrical waves for |m| <= 8 (#32)."""
+    rng = np.random.default_rng(32)
+    mmax, n = 8, 12
+    m = np.arange(-mmax, mmax + 1)[None, :]
+    kz = rng.uniform(-2, 2, n)
+    krr = np.concatenate([rng.uniform(0.1, 15, n - 3), [0.5 + 0.2j, 3 + 1j, 8 - 0.5j]])
+    krr_reg = np.concatenate([krr[:-1].real, [0.0]])
+    phi, z = rng.uniform(-np.pi, np.pi, n), rng.uniform(-2, 2, n)
+    k = np.concatenate([rng.uniform(1, 3, n - 2), [2 + 0.1j, 0.5 + 0.5j]])
+    b = (slice(None), None)
+    sp = treams.special
+    out = {"mmax": np.array(mmax), "kz": kz, "krr": krr, "krr_reg": krr_reg}
+    out.update(phi=phi, z=z, k=k)
+    out["M"] = sp.vcw_M(kz[b], m, krr[b], phi[b], z[b])
+    out["rM"] = sp.vcw_rM(kz[b], m, krr_reg[b], phi[b], z[b])
+    out["N"] = sp.vcw_N(kz[b], m, krr[b], phi[b], z[b], k[b])
+    out["rN"] = sp.vcw_rN(kz[b], m, krr_reg[b], phi[b], z[b], k[b])
+    out["A"] = np.stack(
+        [sp.vcw_A(kz[b], m, krr[b], phi[b], z[b], k[b], p) for p in (0, 1)], 1
+    )
+    out["rA"] = np.stack(
+        [sp.vcw_rA(kz[b], m, krr_reg[b], phi[b], z[b], k[b], p) for p in (0, 1)], 1
+    )
+    return out
+
+
+@generator
 def tl_vsw():
     """special/_waves.pyx:438-565 translation coefficients for l, lambda <= 4 (#34).
 
