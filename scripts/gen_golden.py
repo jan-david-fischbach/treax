@@ -484,6 +484,33 @@ def wigner3j():
     }
 
 
+@generator
+def tl_vsw():
+    """special/_waves.pyx:438-565 translation coefficients for l, lambda <= 4 (#34).
+
+    ``[i, (lambda, mu), (l, m)]`` with modes ordered like treax.special.vsw_modes.
+    """
+    rng = np.random.default_rng(34)
+    lmax = 4
+    lv = np.concatenate([np.full(2 * n + 1, n) for n in range(1, lmax + 1)])
+    mv = np.concatenate([np.arange(-n, n + 1) for n in range(1, lmax + 1)])
+    n = 6
+    kr = np.concatenate([rng.uniform(0.3, 15, n - 2), [2 + 0.5j, 6 - 0.3j]])
+    kr_reg = np.concatenate([kr[:-1].real, [0.0]])
+    theta = np.concatenate([rng.uniform(0, np.pi, n - 2), [0.0, 0.4 + 0.2j]])
+    phi = rng.uniform(-np.pi, np.pi, n)
+    b = (slice(None), None, None)
+    args = (lv[:, None], mv[:, None], lv[None, :], mv[None, :])
+    out = {"lmax": np.array(lmax), "kr": kr, "kr_reg": kr_reg, "theta": theta}
+    out["phi"] = phi
+    for kind in ("A", "B", "rA", "rB"):
+        k = kr_reg if kind.startswith("r") else kr
+        out[kind] = getattr(treams.special, f"tl_vsw_{kind}")(
+            *args, k[b], theta[b], phi[b]
+        )
+    return out
+
+
 #: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
 INCGAMMA_ORDERS_INT = np.arange(-12, 4)
 INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5
