@@ -395,6 +395,32 @@ def intkambe():
     }
 
 
+@generator
+def wigner3j():
+    """special/_wigner3j.pyx: dense table for j1, j2 <= 5 (#25), plus random large j.
+
+    ``table[j1, j2, j3, m1 + 5, m2 + 5]`` with ``m3 = -m1 - m2``, like
+    ``treax.special.wigner3j_table(5)``.
+    """
+    lmax = 5
+    r = np.arange(lmax + 1)
+    m = np.arange(-lmax, lmax + 1)
+    j1, j2, j3, m1, m2 = np.meshgrid(r, r, np.arange(2 * lmax + 1), m, m, indexing="ij")
+    rng = np.random.default_rng(25)
+    b1 = rng.integers(0, 80, 400)
+    b2 = rng.integers(0, 80, 400)
+    b3 = rng.integers(np.abs(b1 - b2), b1 + b2 + 1)
+    a1 = rng.integers(-b1, b1 + 1)
+    a2 = rng.integers(np.maximum(-b2, -b3 - a1), np.minimum(b2, b3 - a1) + 1)
+    large = np.stack([b1, b2, b3, a1, a2, -a1 - a2])
+    return {
+        "lmax": np.array(lmax),
+        "table": treams.special.wigner3j(j1, j2, j3, m1, m2, -m1 - m2),
+        "large_args": large,
+        "large": treams.special.wigner3j(*large),
+    }
+
+
 #: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
 INCGAMMA_ORDERS_INT = np.arange(-12, 4)
 INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5
