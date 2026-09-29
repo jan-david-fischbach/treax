@@ -17,7 +17,7 @@ Update the status column in the PR that closes the issue.
 | `special/_waves.pyx:30-155` clpmv, csph_harm, lpmv, sph_harm, pi_fun, tau_fun | `special/_legendre.py` | [#24](https://github.com/jan-david-fischbach/treax/issues/24) [2.7] | ✅ (lpmv, sph_harm, pi_fun, tau_fun, `*_table` and normalised variants; D19, D20) |
 | `special/_wigner3j.pyx` | `special/_wigner3j.py` | [#25](https://github.com/jan-david-fischbach/treax/issues/25) [2.8] | ⬜ |
 | `special/_wignerd.pyx` | `special/_wignerd.py` | [#26](https://github.com/jan-david-fischbach/treax/issues/26) [2.9] | ⬜ |
-| `special/_integrals.pyx:55-254` intkambe | `special/_integrals.py` | [#27](https://github.com/jan-david-fischbach/treax/issues/27) [2.10] | ⬜ |
+| `special/_integrals.pyx:55-254` intkambe | `special/_integrals.py` | [#27](https://github.com/jan-david-fischbach/treax/issues/27) [2.10] | ✅ (intkambe, intkambe_table, custom_jvp; D4, D23-D25) |
 | `special/_waves.pyx:158-197` vsh_X/Y/Z | `special/_waves.py` | [#30](https://github.com/jan-david-fischbach/treax/issues/30) [3.1] | ⬜ |
 | `special/_waves.pyx:200-293` vsw_* | `special/_waves.py` | [#31](https://github.com/jan-david-fischbach/treax/issues/31) [3.2] | ⬜ |
 | `special/_waves.pyx:296-390` vcw_* | `special/_waves.py` | [#32](https://github.com/jan-david-fischbach/treax/issues/32) [3.3] | ⬜ |
