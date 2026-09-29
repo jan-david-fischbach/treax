@@ -509,6 +509,34 @@ def vsw():
     return out
 
 
+@generator
+def vcw():
+    """special/_waves.pyx:296-390 vector cylindrical waves for |m| <= 8 (#32)."""
+    rng = np.random.default_rng(32)
+    mmax, n = 8, 12
+    m = np.arange(-mmax, mmax + 1)[None, :]
+    kz = rng.uniform(-2, 2, n)
+    krr = np.concatenate([rng.uniform(0.1, 15, n - 3), [0.5 + 0.2j, 3 + 1j, 8 - 0.5j]])
+    krr_reg = np.concatenate([krr[:-1].real, [0.0]])
+    phi, z = rng.uniform(-np.pi, np.pi, n), rng.uniform(-2, 2, n)
+    k = np.concatenate([rng.uniform(1, 3, n - 2), [2 + 0.1j, 0.5 + 0.5j]])
+    b = (slice(None), None)
+    sp = treams.special
+    out = {"mmax": np.array(mmax), "kz": kz, "krr": krr, "krr_reg": krr_reg}
+    out.update(phi=phi, z=z, k=k)
+    out["M"] = sp.vcw_M(kz[b], m, krr[b], phi[b], z[b])
+    out["rM"] = sp.vcw_rM(kz[b], m, krr_reg[b], phi[b], z[b])
+    out["N"] = sp.vcw_N(kz[b], m, krr[b], phi[b], z[b], k[b])
+    out["rN"] = sp.vcw_rN(kz[b], m, krr_reg[b], phi[b], z[b], k[b])
+    out["A"] = np.stack(
+        [sp.vcw_A(kz[b], m, krr[b], phi[b], z[b], k[b], p) for p in (0, 1)], 1
+    )
+    out["rA"] = np.stack(
+        [sp.vcw_rA(kz[b], m, krr_reg[b], phi[b], z[b], k[b], p) for p in (0, 1)], 1
+    )
+    return out
+
+
 #: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
 INCGAMMA_ORDERS_INT = np.arange(-12, 4)
 INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5

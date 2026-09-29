@@ -311,3 +311,199 @@ class TestVswProperties:
             lambda k: jnp.sum(jnp.abs(special.vsw_rN_table(3, k, 0.5, 0.2)) ** 2)
         )(jnp.asarray(0.0))
         assert np.isfinite(float(g))
+
+
+# ============================================= vector cylindrical waves (#32)
+
+
+class TestVcwTreamsUnit:
+    """treams' TestVcwM ... TestVcwrA (tests/unit/test_special.py:932-1047)."""
+
+    def test_m(self):
+        h1d = complex(special.hankel1_d(0, 1.0))
+        assert_allclose_c(
+            special.vcw_M(0.0, 0, 1.0, 0.0, 0.0), [0, -h1d, 0], rtol=1e-15
+        )
+        h, hd = complex(special.hankel1(-2, 3.0)), complex(special.hankel1_d(-2, 3.0))
+        expect = np.exp(-3j) * np.array([-2j / 3 * h, -hd, 0])
+        assert (
+            np.sum(np.abs(np.asarray(special.vcw_M(1.0, -2, 3.0, 4.0, 5.0)) - expect))
+            < 1e-15
+        )
+
+    def test_rm(self):
+        j, jd = float(special.jv(-2, 3.0)), float(special.jv_d(-2, 3.0))
+        expect = np.exp(-3j) * np.array([-2j / 3 * j, -jd, 0])
+        assert (
+            np.sum(np.abs(np.asarray(special.vcw_rM(1.0, -2, 3.0, 4.0, 5.0)) - expect))
+            < 1e-15
+        )
+
+    @pytest.mark.parametrize(
+        "m,expected", [(0, [0, 0, 0]), (1, [0.5j, -0.5, 0]), (4, [0, 0, 0])]
+    )
+    def test_rm_origin(self, m, expected):
+        np.testing.assert_array_equal(special.vcw_rM(0.0, m, 0.0, 0.0, 0.0), expected)
+
+    @pytest.mark.parametrize("regular", [False, True])
+    def test_n(self, regular):
+        if regular:
+            f, fd, wave = special.jv, special.jv_d, special.vcw_rN
+        else:
+            f, fd, wave = special.hankel1, special.hankel1_d, special.vcw_N
+        np.testing.assert_allclose(
+            wave(0.0, 0, 1.0, 0.0, 0.0, 1.0), [0, 0, complex(f(0, 1.0))], rtol=1e-15
+        )
+        v, vd = complex(f(-2, 3.0)), complex(fd(-2, 3.0))
+        expect = np.exp(6j) * np.array([4j / 5 * vd, 2 * 4 / (3 * 5) * v, 3 / 5 * v])
+        out = np.asarray(wave(4.0, -2, 3.0, 1.0, 2.0, 5.0))
+        assert np.sum(np.abs(out - expect)) < 1e-15
+
+    @pytest.mark.parametrize("regular", [False, True])
+    def test_a(self, regular):
+        p = "r" if regular else ""
+        a = getattr(special, f"vcw_{p}A")
+        n = getattr(special, f"vcw_{p}N")(4.0, -2, 3.0, 1.0, 2.0, 5.0)
+        m = getattr(special, f"vcw_{p}M")(4.0, -2, 3.0, 1.0, 2.0)
+        assert_allclose_c(
+            a(4.0, -2, 3.0, 1.0, 2.0, 5.0, 1), (n + m) * np.sqrt(0.5), rtol=1e-15
+        )
+        assert_allclose_c(
+            a(4.0, -2, 3.0, 1.0, 2.0, 5.0, 0), (n - m) * np.sqrt(0.5), rtol=1e-15
+        )
+
+
+class TestVcwGolden:
+    @pytest.mark.parametrize("name", ["M", "rM", "N", "rN", "A", "rA"])
+    def test_tables(self, name):
+        g = load_golden("vcw")
+        args = [
+            g["kz"],
+            g["krr_reg"] if name.startswith("r") else g["krr"],
+            g["phi"],
+            g["z"],
+        ]
+        if "M" not in name:
+            args.append(g["k"])
+        out = getattr(special, f"vcw_{name}_table")(int(g["mmax"]), *args)
+        assert_allclose_c(out, g[name], **TOL)
+
+
+@pytest.mark.oracle
+def test_vcw_oracle_random():
+    ts = pytest.importorskip("treams.special")
+    rng = np.random.default_rng(32)
+    kz = rng.uniform(-2, 2, 10)
+    krr = rng.uniform(0.1, 20, 10) + 1j * rng.uniform(0, 1, 10)
+    phi, z = rng.uniform(-3, 3, 10), rng.uniform(-3, 3, 10)
+    k = rng.uniform(1, 3, 10) + 0.1j
+    m = np.arange(-8, 9)
+    b = (slice(None), None)
+    ref = ts.vcw_rN(kz[b], m, krr[b], phi[b], z[b], k[b])
+    assert_allclose_c(special.vcw_rN_table(8, kz, krr, phi, z, k), ref, **TOL)
+    ref = ts.vcw_A(kz[b], m, krr[b], phi[b], z[b], k[b], 1)
+    assert_allclose_c(special.vcw_A_table(8, kz, krr, phi, z, k)[:, 1], ref, **TOL)
+
+
+class TestVcwTransformations:
+    @pytest.mark.parametrize("name", ["M", "rN", "A"])
+    def test_transformations(self, name):
+        rng = np.random.default_rng(3)
+        krr = jnp.asarray(rng.uniform(0.5, 6, (3, 4)))
+        kz, phi, z = (jnp.asarray(rng.uniform(-1, 1, (4,))) for _ in range(3))
+        table = getattr(special, f"vcw_{name}_table")
+        extra = () if "M" in name else (2.0,)
+
+        def fn(r, a, p, zz):
+            return table(3, a, r, p, zz, *extra)
+
+        check_transformations(
+            fn,
+            (krr, kz, phi, z),
+            k_axis_arg=0,
+            vmap_argnums=0,
+            grad_argnums=(0, 1, 2, 3),
+        )
+
+    def test_grad_regular_origin(self):
+        g = jax.grad(
+            lambda r: jnp.sum(jnp.abs(special.vcw_rM_table(3, 0.2, r, 0.1, 0.3)) ** 2)
+        )(jnp.asarray(0.0))
+        assert np.isfinite(float(g))
+
+
+# ================================================== vector plane waves (#33)
+
+
+class TestVpwTreamsUnit:
+    """treams' TestVpwM, TestVpwN, TestVpwA (tests/unit/test_special.py:1065-1140)."""
+
+    def test_k0_nan(self):
+        for f in (special.vpw_M, special.vpw_N):
+            assert np.all(np.isnan(np.asarray(f(0, 0, 0j, 0, 0, 0))))
+
+    def test_kpar0(self):
+        np.testing.assert_array_equal(
+            special.vpw_M(0, 0, 3, 3, 2, 1), [0, -1j * np.exp(3j), 0]
+        )
+        np.testing.assert_array_equal(
+            special.vpw_N(0, 0, 3, 3, 2, 1), [-np.exp(3j), 0, 0]
+        )
+        np.testing.assert_allclose(
+            special.vpw_N(0, 0, -3j, 3, 2, 1), [np.exp(3), 0, 0], rtol=1e-15
+        )
+
+    def test_general(self):
+        k = np.array([3, 4, -3])
+        r = np.array([4, 0.2, 3])
+        ph = np.exp(1j * k @ r)
+        expect = [1j * k[1] * ph / 5, -1j * k[0] * ph / 5, 0]
+        assert np.all(np.abs(np.asarray(special.vpw_M(*k, *r)) - expect) < 1e-15)
+        expect = [
+            -0.2441697182761140 - 0.1888789726889204j,
+            -0.3255596243681520 - 0.2518386302518939j,
+            -0.6782492174336500 - 0.5246638130247790j,
+        ]
+        assert np.all(np.abs(np.asarray(special.vpw_N(*k, *r)) - expect) < 1e-15)
+
+    @pytest.mark.parametrize("k", [(-3, 1, -6), (-3, 1j, -6)])
+    def test_a(self, k):
+        r = (2, 0.2, 0.5)
+        a = np.sqrt(2) * np.asarray(special.vpw_A(*k, *r, 0))
+        ref = np.asarray(special.vpw_N(*k, *r)) - np.asarray(special.vpw_M(*k, *r))
+        assert np.all(np.abs(a - ref) < 1e-15)
+
+
+class TestVpwProperties:
+    def test_transverse_unit(self):
+        # real k: M, N are orthonormal and orthogonal to k (|M| = |N| = 1)
+        rng = np.random.default_rng(4)
+        k = rng.normal(size=(20, 3))
+        mw = np.asarray(special.vpw_M(k[:, 0], k[:, 1], k[:, 2], 0.0, 0.0, 0.0))
+        nw = np.asarray(special.vpw_N(k[:, 0], k[:, 1], k[:, 2], 0.0, 0.0, 0.0))
+        np.testing.assert_allclose(np.abs(mw) ** 2 @ np.ones(3), 1, rtol=1e-14)
+        np.testing.assert_allclose(np.abs(nw) ** 2 @ np.ones(3), 1, rtol=1e-14)
+        np.testing.assert_allclose(np.einsum("ij,ij->i", mw, k), 0, atol=1e-14)
+        np.testing.assert_allclose(np.einsum("ij,ij->i", nw, k), 0, atol=1e-14)
+
+    @pytest.mark.oracle
+    def test_oracle(self):
+        ts = pytest.importorskip("treams.special")
+        rng = np.random.default_rng(33)
+        k = rng.normal(size=(30, 3)) + 1j * rng.normal(size=(30, 3)) * 0.2
+        r = rng.normal(size=(30, 3))
+        for nm in ("M", "N"):
+            ref = getattr(ts, f"vpw_{nm}")(*k.T, *r.T)
+            out = getattr(special, f"vpw_{nm}")(*k.T, *r.T)
+            assert_allclose_c(out, ref, rtol=1e-14, atol=1e-15)
+
+    def test_k_axis_and_grad(self):
+        rng = np.random.default_rng(5)
+        k = jnp.asarray(rng.uniform(0.5, 2, (3, 1, 3)))  # (K, 1, 3) against P positions
+        r = jnp.asarray(rng.normal(size=(4, 3)))
+        out = special.vpw_N(k[..., 0], k[..., 1], k[..., 2], r[:, 0], r[:, 1], r[:, 2])
+        assert out.shape == (3, 4, 3)
+        g = jax.grad(
+            lambda kz: jnp.sum(jnp.abs(special.vpw_N(0.0, 0.0, kz, 0.1, 0.2, 0.3)))
+        )(jnp.asarray(2.0))
+        assert np.isfinite(float(g))  # k_par = 0 branch (double where)

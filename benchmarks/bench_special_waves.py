@@ -68,3 +68,33 @@ CASES.append(
         treams_max_evals=2_000_000,
     )
 )
+
+
+def _args_vcw(k, p, mmax):
+    rng = np.random.default_rng(0)
+    krr = rng.uniform(0.5, 20, (k, p)) + 0.1j
+    kz, phi, z = (rng.uniform(-1, 1, p) for _ in range(3))
+    return (mmax, kz, krr, phi, z, 2.0 + 0.01j)
+
+
+def _treams_vcw(mmax, kz, krr, phi, z, k):
+    import treams.special
+
+    m = np.arange(-mmax, mmax + 1)
+    b = (..., None)
+    return treams.special.vcw_N(kz[b], m, krr[b], phi[b], z[b], k)
+
+
+CASES.append(
+    Case(
+        name="special.vcw_N_table",
+        make_inputs=_args_vcw,
+        treax_fn=special.vcw_N_table,
+        treams_fn=_treams_vcw,
+        grid=dict(k=[1, 64], p=[100, 1_000], mmax=[6, 20]),
+        quick_grid=dict(k=[1], p=[100], mmax=[6]),
+        static_argnums=(0,),
+        evals=lambda k, p, mmax: k * p * (2 * mmax + 1),
+        treams_max_evals=2_000_000,
+    )
+)
