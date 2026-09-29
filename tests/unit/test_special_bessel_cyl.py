@@ -69,7 +69,7 @@ def cyl_bessel_mp(m, z):
     Unlike the spherical case (#22), integer-order J_m is entire (no reflection
     needed) and mpmath's besselj/bessely/hankel1/hankel2 already use the upper-side
     convention on the negative real axis for a (mpmath has no signed) zero imaginary
-    part, matching AMOS (D18): no branch mapping is needed here.
+    part, matching AMOS (D21): no branch mapping is needed here.
     """
     j, y, h1, h2 = (f(m, z) for f in
                     (mpmath.besselj, mpmath.bessely, mpmath.hankel1, mpmath.hankel2))  # fmt: skip
@@ -199,7 +199,7 @@ class TestOracle:
         _finite_rel_close(SCALARS[name](m, z), ref, rtol=tol("special.bessel")["rtol"])
 
     def test_negative_real_axis_signed_zero(self, treams):
-        # D18: AMOS ignores the sign of a zero imaginary part on the negative real
+        # D21: AMOS ignores the sign of a zero imaginary part on the negative real
         # axis for yv/hankel1/hankel2 (which do have a branch cut there, unlike the
         # spherical Hankel functions of D17); both signs give the upper-side value
         z = np.array([complex(-2, 0.0), complex(-2, -0.0), -2.0 + 0j])

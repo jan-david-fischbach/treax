@@ -324,6 +324,99 @@ def exp1():
         }
 
 
+@generator
+def legendre():
+    """special/_waves.pyx:30-155: lpmv, sph_harm, pi_fun, tau_fun (#24).
+
+    Tables for l <= 20, m in [-20, 20]; entries with |m| > l are included as treams
+    returns them (0, or NaN for sph_harm, or P_l^{-l}/2 for tau_fun(l, -l-1)).
+    """
+    rng = np.random.default_rng(24)
+    lmax = 20
+    l = np.arange(lmax + 1)[:, None]  # noqa: E741
+    m = np.arange(-lmax, lmax + 1)[None, :]
+    x = np.concatenate(
+        [rng.uniform(-1, 1, 12), [0.0, 1.0, -1.0, 1 - 1e-9, -0.5, 1.5, -2.0]]
+    )
+    xc = np.concatenate(
+        [
+            rng.normal(size=12) + 1j * rng.normal(size=12),
+            [1.5 + 0j, complex(1.5, -0.0), -1.3 + 0j, complex(-1.3, -0.0), 0.3 + 0j],
+            [4j, 1 + 0j, -1 + 0j, np.cos(1 + 1j), 1.3 - 3j],
+        ]
+    )
+    theta = np.concatenate([rng.uniform(-1, 4, 10), [0.0, np.pi, 1e-8, np.pi / 2]])
+    phi = rng.uniform(-np.pi, np.pi, theta.size)
+    thetac = np.concatenate([rng.normal(size=10) + 1j * rng.normal(size=10), [4j, 1j]])
+    phic = rng.uniform(-np.pi, np.pi, thetac.size)
+    sp = treams.special
+    out = {"lmax": np.array(lmax), "x": x, "xc": xc, "theta": theta, "phi": phi}
+    out.update(thetac=thetac, phic=phic)
+    with np.errstate(all="ignore"):
+        for tag, arg in [("", x), ("_c", xc)]:
+            a = arg[:, None, None]
+            out["lpmv" + tag] = sp.lpmv(m, l, a)
+            out["pi" + tag] = sp.pi_fun(l, m, a)
+            out["tau" + tag] = sp.tau_fun(l, m, a)
+        out["sph_harm"] = sp.sph_harm(m, l, phi[:, None, None], theta[:, None, None])
+        out["sph_harm_c"] = sp.sph_harm(
+            m, l, phic[:, None, None], thetac[:, None, None]
+        )
+    return out
+
+
+#: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
+INCGAMMA_ORDERS_INT = np.arange(-12, 4)
+INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5
+
+
+def _incgamma_points(rng, n, rmin, rmax):
+    r = np.exp(rng.uniform(np.log(rmin), np.log(rmax), n))
+    return r * np.exp(1j * rng.uniform(-np.pi, np.pi, n))
+
+
+@generator
+def incgamma():
+    """treams' incgamma (_integrals.pyx:18) on order tables.
+
+    treams recurses downwards from n = 0 or 1/2, which loses accuracy for |z| > 2
+    (D18). The "small" set (|z| <= 2) is compared at the tight tolerance, the "mid" set
+    (2 < |z| <= 10) at treams' own 1e-9, larger |z| only against mpmath.
+    """
+    rng = np.random.default_rng(21)
+    axis = np.array([0.5, 1.0, 1.9])
+    small = np.concatenate(
+        [
+            _incgamma_points(rng, 200, 1e-3, 2.0),
+            -axis + 0j,  # upper side of the branch cut
+            -axis - 0j,  # lower side
+            axis + 0j,
+            1j * axis,
+            -1j * axis,
+        ]
+    )
+    mid = np.concatenate([_incgamma_points(rng, 150, 2.0, 10.0), [-5 + 0j, -5 - 0j]])
+    x = np.concatenate([np.linspace(-5, 10, 31), [0.0]])  # real dtype (D3)
+    ig = treams.special.incgamma
+    oi, oh = INCGAMMA_ORDERS_INT[None, :], INCGAMMA_ORDERS_HALF[None, :]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return {
+            "orders_int": INCGAMMA_ORDERS_INT,
+            "orders_half": INCGAMMA_ORDERS_HALF,
+            "z_small": small,
+            "int_small": ig(oi, small[:, None]),
+            "half_small": ig(oh, small[:, None]),
+            "z_mid": mid,
+            "int_mid": ig(oi, mid[:, None]),
+            "half_mid": ig(oh, mid[:, None]),
+            "x_real": x,
+            "int_real": ig(oi, x[:, None]),
+            "half_real": ig(oh, x[:, None]),
+            "zero_int": ig(INCGAMMA_ORDERS_INT, 0j),
+            "zero_half": ig(INCGAMMA_ORDERS_HALF, 0j),
+        }
+
+
 def _serialize(data):
     buf = io.BytesIO()
     np.savez_compressed(buf, **data)

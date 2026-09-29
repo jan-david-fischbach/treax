@@ -48,7 +48,7 @@ three-term recurrence ``f_{m-1} + f_{m+1} = a_m(z) f_m`` with ``a_m = 2m / z``
 
 Branch cut and special values follow scipy/AMOS: the cut of ``Y`` and ``H`` is the
 negative real axis, and a zero imaginary part of either sign selects the upper side
-(AMOS ignores the sign of ``-0j``, D18). At ``z = 0``: ``J_0 = 1``, ``J_m = 0``,
+(AMOS ignores the sign of ``-0j``, D21). At ``z = 0``: ``J_0 = 1``, ``J_m = 0``,
 ``Y_m = -inf`` (``(-1)^m`` for negative ``m``), ``H_m = nan + nan j`` except
 ``H^(2)_0(0) = nan + inf j``.
 """
