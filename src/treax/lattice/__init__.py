@@ -7,8 +7,8 @@ Planned public API (see docs/PORTING_MAP.md): ``lsumsw``, ``lsumcw`` dispatchers
 Available: lattice geometry helpers (``area``, ``volume``, ``reciprocal``, ``cube``,
 ``cubeedge``, ``diffr_orders_circle``, #37), the Ewald splitting parameter
 ``ewald_eta`` and the zero-point terms ``zero2d``, ``zero3d`` (#38), the real-space
-sums ``realsum*_table`` (#39) and the reciprocal-space sums ``recsum*_table``
-(#40).
+sums ``realsum*_table`` (#39), the reciprocal-space sums ``recsum*_table`` (#40),
+and their assembly ``lsum*`` with treams' signatures and dispatchers (#41).
 
 Design (ADR-005): the adaptive shell loops of treams are replaced by a static,
 host-precomputed point set with masking; all (l, m) and the leading ``K`` axis are
@@ -72,3 +72,10 @@ __all__ = [
     "zero2d",
     "zero3d",
 ]
+
+# lsum tables, treams-compatible scalar functions and dispatchers (#41), generated in
+# _lsum.py
+from . import _lsum  # noqa: E402
+
+globals().update({_n: getattr(_lsum, _n) for _n in _lsum.__all__})
+__all__ = sorted({*__all__, *_lsum.__all__})
