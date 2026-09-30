@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 import treams
+import treams.coeffs
 import treams.lattice
 
 from treax.testing import ATOL_ZERO, MAX_GOLDEN_BYTES, RTOL_TIGHT, assert_allclose_c
@@ -761,6 +762,19 @@ def lattice_rec():
         fn = getattr(la, "recsum" + name)
         out[f"wood_{name}"] = np.array([fn(modes, kk, 0.1, 1.3, 0.2, 0) for kk in kw])
     return out
+
+
+@generator
+def fresnel():
+    """coeffs.pyx fresnel (#50): complex media incl. evanescent and chiral cases."""
+    rng = np.random.default_rng(50)
+    n = 32
+    ks = rng.uniform(1, 4, (n, 2, 2)) + 1j * rng.uniform(0, 0.3, (n, 2, 2))
+    kpar = rng.uniform(0, 3, n)  # partly evanescent
+    kzs = np.sqrt(ks**2 - kpar[:, None, None] ** 2 + 0j)
+    zs = rng.uniform(0.5, 2, (n, 2)) + 1j * rng.uniform(-0.1, 0.1, (n, 2))
+    out = treams.coeffs.fresnel(ks, kzs, zs)
+    return {"ks": ks, "kzs": kzs, "zs": zs, "fresnel": out}
 
 
 def _incgamma_points(rng, n, rmin, rmax):

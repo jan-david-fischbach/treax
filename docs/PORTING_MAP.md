@@ -43,7 +43,7 @@ Update the status column in the PR that closes the issue.
 | `pw.pyx` | `pw.py` | [#47](https://github.com/jan-david-fischbach/treax/issues/47) [5.4] | ⬜ |
 | `coeffs.pyx` mie | `coeffs.py` | [#48](https://github.com/jan-david-fischbach/treax/issues/48) [5.5] | ⬜ |
 | `coeffs.pyx` mie_cyl | `coeffs.py` | [#49](https://github.com/jan-david-fischbach/treax/issues/49) [5.6] | ⬜ |
-| `coeffs.pyx` fresnel | `coeffs.py` | [#50](https://github.com/jan-david-fischbach/treax/issues/50) [5.7] | ⬜ |
+| `coeffs.pyx` fresnel | `coeffs.py` | [#50](https://github.com/jan-david-fischbach/treax/issues/50) [5.7] | ✅ |
 | `config.pyx` | `_config.py` | – | ✅ |
 
 ## API (layer 3)
