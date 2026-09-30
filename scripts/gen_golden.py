@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 import treams
+import treams.lattice
 
 from treax.testing import ATOL_ZERO, MAX_GOLDEN_BYTES, RTOL_TIGHT, assert_allclose_c
 
@@ -600,6 +601,65 @@ def tl_vsw():
 #: Orders of the incgamma golden tables: integers -12..3 and half-integers -11.5..3.5
 INCGAMMA_ORDERS_INT = np.arange(-12, 4)
 INCGAMMA_ORDERS_HALF = np.arange(-12, 4) + 0.5
+
+
+@generator
+def lattice_basic():
+    """lattice/_misc.pyx geometry (#37), _check_eta and zero2d/zero3d (#38)."""
+    la = treams.lattice
+    rng = np.random.default_rng(37)
+    out = {}
+    for d in (1, 2, 3):
+        for n in (0, 1, 2, 5):
+            out[f"cube_{d}_{n}"] = la.cube(d, n)
+            out[f"cubeedge_{d}_{n}"] = la.cubeedge(d, n)
+    diffr = {
+        "square": (np.eye(2), 3.5),
+        "hex": ([[1, 0], [0.5, np.sqrt(0.75)]], 4.1),
+        "oblique": ([[1.3, 0.2], [-0.4, 0.9]], 7.3),
+        "rect": ([[2.0, 0], [0, 0.5]], 2.6),
+    }
+    for name, (b, rmax) in diffr.items():
+        out[f"diffr_{name}_b"] = np.asarray(b, float)
+        out[f"diffr_{name}_rmax"] = np.array(rmax)
+        out[f"diffr_{name}"] = la.diffr_orders_circle(b, rmax)
+    for d in (2, 3):
+        a = rng.normal(size=(16, d, d))
+        out[f"a{d}"] = a
+        out[f"volume{d}"] = la.volume(a)
+        out[f"reciprocal{d}"] = la.reciprocal(a)
+    # zero terms: treams' zero2d/zero3d are cdef, so evaluate their formula with
+    # treams.special.incgamma and treams' forced -0.0 imaginary part
+    eta = np.concatenate(
+        [
+            [0.1, 0.3, 0.5, 1, 1.5, 2.5, 3, 10, -1.5],
+            [1 + 0.5j, 2 - 1j, 0.3j, 1 - 1e-3j, 0.7 + 0.7j],
+        ]
+    ).astype(complex)
+    val = -0.5 / (eta * eta)
+    val = np.where(val.imag == 0, val.real + 0j, val)
+    val.imag = np.where(val.imag == 0, -0.0, val.imag)
+    out["zero_eta"] = eta
+    out["zero2d"] = 1j * treams.special.incgamma(0, val) / np.pi
+    out["zero3d"] = treams.special.incgamma(-0.5, val) / (4 * np.pi)
+    # _check_eta is cdef as well: transcription of _esum.pyx:41-56; the oracle test
+    # checks it against treams' sums with eta = 0
+    k = np.array([0.01, 0.1, 1.0, 3.0, 8.0, 30.0, 2 + 0.5j, 0.5 - 0.1j])
+    cells = {
+        1: np.array(1.3),
+        2: np.array([[1.0, 0.2], [0.1, 1.3]]),
+        3: np.array([[1.0, 0.2, 0], [0.1, 1.3, 0], [0, 0.3, 0.9]]),
+    }
+    for d, a in cells.items():
+        c = abs(float(a)) if d == 1 else abs(np.linalg.det(a))
+        c = c if d == 1 else np.sqrt(c) if d == 2 else c ** (2.0 / 3)
+        res = 1 / (k * c)
+        absres = np.abs(res)
+        res = np.where(absres < 0.125, res * 0.125 / absres, res)
+        out[f"eta_a{d}"] = a
+        out[f"eta{d}"] = res * np.sqrt(2 * np.pi)
+    out["eta_k"] = k
+    return out
 
 
 def _incgamma_points(rng, n, rmin, rmax):
