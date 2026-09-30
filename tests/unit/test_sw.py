@@ -192,3 +192,54 @@ class TestPeriodicOracle:
                 np.testing.assert_allclose(
                     sw.periodic_to_cw(*args), tsw.periodic_to_cw(*args), rtol=1e-12
                 )
+
+
+class TestTranslatePeriodic:
+    def test_treams_unit(self):
+        # treams tests/unit/test_sw.py TestTranslatePeriodic
+        res = sw.translate_periodic(
+            1, 0, 1, [0, 0, 0], ([1], [0], [1]), in_=([1], [0], [0])
+        )
+        assert res[0, 0] == 0
+        res = sw.translate_periodic(
+            [1, 2], [0, 0], np.eye(2), [0, 0, 0], ([2], [-1], [0])
+        )
+        assert isclose(res[0, 0], 14.70796326794897 - 258.1708025505043j)
+        res = sw.translate_periodic(
+            1, [0, 0, 0], np.eye(3), [0, 0, 0], ([3], [3], [0]), poltype="parity"
+        )
+        assert isclose(res[0, 0], -1 + 668.66039240j)
+        res = sw.translate_periodic(
+            [1, 1], [0, 0], np.eye(2), [0, 0, 0], ([1], [0], [0]), in_=([2], [0], [1]),
+            poltype="parity",
+        )  # fmt: skip
+        assert res[0, 0] == 0
+
+    def test_errors(self):
+        with pytest.raises(ValueError):
+            sw.translate_periodic(1, 0, 1, [0, 0, 0], ([1], [0]))
+
+
+@pytest.mark.oracle
+class TestTranslatePeriodicOracle:
+    @pytest.mark.parametrize(
+        ("ks", "kpar", "a", "poltype"),
+        [
+            ([1.1, 1.4], [0.1, 0.2], [[1.2, 0], [0.3, 1.1]], "helicity"),
+            (1.3, 0.2, 1.5, "parity"),
+            (1.2, [0.1, 0.2, 0.1], np.eye(3) * 1.3, "helicity"),
+        ],
+    )
+    def test_random(self, ks, kpar, a, poltype):
+        tsw = pytest.importorskip("treams.sw")
+        ls, ms = special.vsw_modes(2)
+        ls, ms = np.tile(ls, 4), np.tile(ms, 4)
+        ps = np.repeat([0, 1, 0, 1], ls.size // 4)
+        pos = np.repeat([0, 0, 1, 1], ls.size // 4)
+        rs = np.array([[0, 0, 0], [0.2, 0.1, 0.3]])
+        modes = (pos, ls, ms, ps)
+        ours = np.asarray(
+            sw.translate_periodic(ks, kpar, a, rs, modes, poltype=poltype)
+        )
+        ref = tsw.translate_periodic(ks, kpar, a, rs, modes, poltype=poltype)
+        assert np.abs(ours - ref).max() <= 1e-12 * np.abs(ref).max()
