@@ -79,3 +79,9 @@ from . import _lsum  # noqa: E402
 
 globals().update({_n: getattr(_lsum, _n) for _n in _lsum.__all__})
 __all__ = sorted({*__all__, *_lsum.__all__})
+
+# direct shell sums dsum* (#42), the test oracle of the Ewald sums
+from . import _direct  # noqa: E402
+
+globals().update({_n: getattr(_direct, _n) for _n in _direct.__all__})
+__all__ = sorted({*__all__, *_direct.__all__})
