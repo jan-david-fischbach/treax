@@ -1,4 +1,9 @@
 name: CI
+# Jobs run on the self-hosted runner `treax` (12 cores; set up on the maintainer's
+# workstation, ~/.config/systemd/user/gh-runner-treax.service). Caches (uv, JAX
+# compilations) live on the runner's disk next to the workspace instead of the GitHub
+# cache service.
+#
 # CI load: PRs test one Python version (3.13, with treams, so the oracle tests run in
 # the same job); pushes to main run the full 3.11-3.13 matrix. Docs-only changes skip
 # CI entirely.
@@ -13,20 +18,20 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_CACHE_DIR: ${{ github.workspace }}/../uv-cache
+
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, treax]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          cache-suffix: lint
       # Use the ruff version pinned in uv.lock (same as `uv run ruff` locally)
       # without installing the whole dev environment.
       - name: Resolve locked ruff version
@@ -38,7 +43,7 @@ jobs:
 
   test:
     name: test (py${{ matrix.python }})
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, treax]
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -53,19 +58,14 @@ jobs:
       - uses: astral-sh/setup-uv@v10.2.0
         with:
           python-version: ${{ matrix.python }}
-          enable-cache: true
-          cache-suffix: test-py${{ matrix.python }}
       # py3.13 installs treams, so its run includes the `oracle` tests (live
       # comparison); on the other versions they auto-skip (golden data only).
       - run: >-
           uv sync --locked --extra test
           ${{ matrix.python == '3.13' && '--extra oracle' || '' }}
-      - uses: actions/cache@v4
-        with:
-          # persistent JAX compilation cache (tests/conftest.py); keyed per lock file
-          path: .pytest_cache/jax
-          key: jax-cache-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
-          restore-keys: jax-cache-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}-
       # loadfile: a module's tests stay on one worker, so its kernels are traced and
       # compiled once instead of once per worker
-      - run: uv run --no-sync pytest -n auto --dist loadfile
+      - run: uv run --no-sync pytest -n 8 --dist loadfile
+        env:
+          # persistent JAX compilation cache (tests/conftest.py), kept between runs
+          TREAX_JAX_CACHE_DIR: ${{ github.workspace }}/../jax-cache
