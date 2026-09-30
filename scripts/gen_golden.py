@@ -793,6 +793,24 @@ def mie():
     return {"x": x, "epsilon": epsilon, "mu": mu, "kappa": kappa, "mie": out}
 
 
+@generator
+def mie_cyl():
+    """coeffs.pyx mie_cyl (#49): multilayer chiral cylinders, |m| <= 4."""
+    rng = np.random.default_rng(49)
+    n, k = 2, 10
+    radii = np.sort(rng.uniform(0.3, 3, (k, n)), axis=-1)
+    epsilon = rng.uniform(1, 5, (k, n + 1)) + 1j * rng.uniform(0, 0.5, (k, n + 1))
+    mu = rng.uniform(0.8, 2, (k, n + 1)) + 1j * rng.uniform(0, 0.1, (k, n + 1))
+    kappa = rng.uniform(-0.3, 0.3, (k, n + 1)) + 0j
+    kz = rng.uniform(-3, 3, k)  # partly evanescent outside (k0 = 1)
+    k0 = np.ones(k)
+    ms = np.arange(-4, 5)
+    b = (slice(None), None)
+    out = treams.coeffs.mie_cyl(kz[b], ms, k0[b], radii[b], epsilon[b], mu[b], kappa[b])
+    return {"kz": kz, "k0": k0, "radii": radii, "epsilon": epsilon, "mu": mu,
+            "kappa": kappa, "mie_cyl": out}  # fmt: skip
+
+
 def _incgamma_points(rng, n, rmin, rmax):
     r = np.exp(rng.uniform(np.log(rmin), np.log(rmax), n))
     return r * np.exp(1j * rng.uniform(-np.pi, np.pi, n))
