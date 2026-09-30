@@ -39,7 +39,7 @@ Update the status column in the PR that closes the issue.
 |---|---|---|---|
 | `sw.pyx` translate, rotate | `sw.py` | [#44](https://github.com/jan-david-fischbach/treax/issues/44) [5.1] | ✅ (`translate`, `rotate`, `translate_matrix`, `rotate_matrix`) |
 | `sw.pyx` translate_periodic, periodic_to_pw/cw | `sw.py` | [#45](https://github.com/jan-david-fischbach/treax/issues/45) [5.2] | ⬜ |
-| `cw.pyx` | `cw.py` | [#46](https://github.com/jan-david-fischbach/treax/issues/46) [5.3] | ⬜ |
+| `cw.pyx` | `cw.py` | [#46](https://github.com/jan-david-fischbach/treax/issues/46) [5.3] | ✅ |
 | `pw.pyx` | `pw.py` | [#47](https://github.com/jan-david-fischbach/treax/issues/47) [5.4] | ✅ |
 | `coeffs.pyx` mie | `coeffs.py` | [#48](https://github.com/jan-david-fischbach/treax/issues/48) [5.5] | ✅ (`mie`, `mie_table`) |
 | `coeffs.pyx` mie_cyl | `coeffs.py` | [#49](https://github.com/jan-david-fischbach/treax/issues/49) [5.6] | ✅ (`mie_cyl`, `mie_cyl_table`) |
