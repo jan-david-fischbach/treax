@@ -31,7 +31,7 @@ Update the status column in the PR that closes the issue.
 | `lattice/_esum.pyx:385-900` realsum* | `lattice/_real.py` | [#39](https://github.com/jan-david-fischbach/treax/issues/39) [4.3] | ✅ (`realsum*_table`, all eight variants; pre-pass + shell-block scan of ADR-005) |
 | `lattice/_esum.pyx:59-380, 926-1468` recsum*, shift sums | `lattice/_reciprocal.py` | [#40](https://github.com/jan-david-fischbach/treax/issues/40) [4.4] | ✅ (`recsum{sw3d,sw2d,cw2d,sw1d,cw1d}_table` and `recsum{sw2d,sw1d,cw1d}_shift_table`; `_redincgamma` incl. Wood anomaly, `_redintkambe` with imaginary-eta Kambe integrals, #104) |
 | `lattice/_gufuncs.pyx:1042-1845`, dispatchers | `lattice/__init__.py` | [#41](https://github.com/jan-david-fischbach/treax/issues/41) [4.5] | ✅ (`lsum*_table`, treams-signature `lsum*`/`realsum*`/`recsum*` for all 8 variants, dispatchers `lsumsw`/`lsumcw`/... incl. `_table`) |
-| `lattice/_dsum.pyx` | `lattice/_direct.py` | [#42](https://github.com/jan-david-fischbach/treax/issues/42) [4.6] | ⬜ |
+| `lattice/_dsum.pyx` | `lattice/_direct.py` | [#42](https://github.com/jan-david-fischbach/treax/issues/42) [4.6] | ✅ (`dsum*_table`, treams-signature `dsum*`, `dsumsw`/`dsumcw`; D29) |
 
 ## kernels (layer 2)
 
