@@ -42,7 +42,7 @@ Update the status column in the PR that closes the issue.
 | `cw.pyx` | `cw.py` | [#46](https://github.com/jan-david-fischbach/treax/issues/46) [5.3] | ⬜ |
 | `pw.pyx` | `pw.py` | [#47](https://github.com/jan-david-fischbach/treax/issues/47) [5.4] | ✅ |
 | `coeffs.pyx` mie | `coeffs.py` | [#48](https://github.com/jan-david-fischbach/treax/issues/48) [5.5] | ✅ (`mie`, `mie_table`) |
-| `coeffs.pyx` mie_cyl | `coeffs.py` | [#49](https://github.com/jan-david-fischbach/treax/issues/49) [5.6] | ⬜ |
+| `coeffs.pyx` mie_cyl | `coeffs.py` | [#49](https://github.com/jan-david-fischbach/treax/issues/49) [5.6] | ✅ (`mie_cyl`, `mie_cyl_table`) |
 | `coeffs.pyx` fresnel | `coeffs.py` | [#50](https://github.com/jan-david-fischbach/treax/issues/50) [5.7] | ✅ |
 | `config.pyx` | `_config.py` | – | ✅ |
 
