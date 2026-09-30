@@ -713,6 +713,40 @@ def lattice_real():
     return out
 
 
+@generator
+def lattice_rec():
+    """lattice/_esum.pyx recsum* (#40, without the shifted variants)."""
+    la = treams.lattice
+    lmax = LATTICE_REAL_LMAX
+    k, cases = lattice_real_inputs()
+    ls = np.arange(lmax + 1)[:, None]
+    ms = np.arange(-lmax, lmax + 1)[None, :]
+    lc = np.arange(-lmax, lmax + 1)
+    out = {"k": k}
+    for name in ("sw3d", "sw2d", "cw2d", "sw1d", "cw1d"):
+        a, params = cases[name]
+        fn = getattr(la, "recsum" + name)
+        for i, (kpar, r) in enumerate(params):
+            if name.startswith("cw"):
+                args = (lc,)
+            elif name == "sw1d":
+                args = (ls[:, 0],)
+            else:
+                args = (ls, ms)
+            with np.errstate(all="ignore"):
+                val = np.array([fn(*args, kk, kpar, a, r, 0) for kk in k])
+            if len(args) == 2:
+                val = np.where(np.abs(ms) <= ls, val, 0)
+            out[f"{name}_{i}"] = val
+    # Wood anomalies: |kpar + G| = k for the 1d lattice (a = 1.3, kpar = 0.1)
+    kw = np.array([2 * np.pi / 1.3 - 0.1, 0.1])
+    out["wood_k"] = kw
+    for name, modes in (("sw1d", ls[:, 0]), ("cw1d", lc)):
+        fn = getattr(la, "recsum" + name)
+        out[f"wood_{name}"] = np.array([fn(modes, kk, 0.1, 1.3, 0.2, 0) for kk in kw])
+    return out
+
+
 def _incgamma_points(rng, n, rmin, rmax):
     r = np.exp(rng.uniform(np.log(rmin), np.log(rmax), n))
     return r * np.exp(1j * rng.uniform(-np.pi, np.pi, n))
