@@ -49,6 +49,47 @@ class TestGolden:
         assert_rel_max(res, g[f"wood_{name}"])
 
 
+SHIFTS = {
+    "sw2d_shift": (A2, [((0.1, 0.2), (0.2, 0.1, 0.3))]),
+    "sw1d_shift": (1.3, [(0.1, (0.2, 0.1, 0.3)), (0.1, (0.02, -0.03, 0.3))]),
+    "cw1d_shift": (1.3, [(0.1, (0.2, 0.1)), (0.1, (0.2, -0.4))]),
+}
+# treams' odd-order Kambe series (D4) at small off-axis shifts: 1.4e-12 (#104)
+RTOL_SHIFT = {("sw1d_shift", 1): 1e-11}
+
+
+class TestShift:
+    @pytest.mark.parametrize("name", list(SHIFTS))
+    def test_values(self, g, name):
+        a, params = SHIFTS[name]
+        kpar = np.stack([np.asarray(p[0], float) for p in params])
+        r = np.stack([np.asarray(p[1], float) for p in params])
+        res = np.asarray(fn(name)(LMAX, g["k"][:, None], kpar, a, r))
+        for i in range(len(params)):
+            rtol = RTOL_SHIFT.get((name, i), 1e-12)
+            assert_rel_max(res[:, i], g[f"{name}_{i}"], rtol)
+
+    def test_eta_independence(self):
+        # real + reciprocal part does not depend on eta: checks the shifted sums
+        # (with their imaginary-eta Kambe integrals, #104) without treams
+        k = np.array([0.3, 1.1, 2.5])
+        r = np.array([0.02, -0.03, 0.3])
+        eta = np.asarray(lattice.ewald_eta(0, k, 1.3, 1))
+
+        def total(f):
+            e = eta * f
+            real = lattice.realsumsw1d_shift_table(2, k, 0.1, 1.3, r, e, nshells=64)
+            rec = fn("sw1d_shift")(2, k, 0.1, 1.3, r, e, nshells=64)
+            return real + rec
+
+        assert_rel_max(total(0.8), total(1.0), 1e-13)
+
+    def test_dispatch_unshifted(self):
+        # a zero perpendicular shift gives the unshifted sum
+        res = fn("cw1d_shift")(2, np.array([1.1]), 0.1, 1.3, np.array([0.2, 0.0]))
+        assert_rel_max(res, fn("cw1d")(2, np.array([1.1]), 0.1, 1.3, 0.2))
+
+
 class TestTruncation:
     def test_beyond_treams_cap(self):
         # D12: at k a = 30 the 3d sum needs 16 shells, treams stops at 9
@@ -85,15 +126,16 @@ class TestTruncation:
 
 @pytest.mark.oracle
 class TestOracle:
-    @pytest.mark.parametrize("name", NAMES)
+    @pytest.mark.parametrize("name", NAMES + list(SHIFTS))
     def test_random(self, name):
         la = pytest.importorskip("treams.lattice")
         rng = np.random.default_rng(40)
         a = LATTICES[name]
         k = np.concatenate([rng.uniform(0.2, 8, 3), [rng.uniform(1, 3) + 0.3j]])
         dim = 1 if np.ndim(a) == 0 else np.shape(a)[0]
+        nr = {"sw2d_shift": 3, "sw1d_shift": 3, "cw1d_shift": 2}.get(name, dim)
         kpar = rng.uniform(-0.5, 0.5, dim) if dim > 1 else rng.uniform(-0.5, 0.5)
-        r = rng.uniform(-0.4, 0.4, dim) if dim > 1 else rng.uniform(-0.4, 0.4)
+        r = rng.uniform(-0.4, 0.4, nr) if nr > 1 else rng.uniform(-0.4, 0.4)
         ls = np.arange(LMAX + 1)[:, None]
         ms = np.arange(-LMAX, LMAX + 1)[None, :]
         if name.startswith("cw"):
@@ -107,4 +149,6 @@ class TestOracle:
             ref = np.array([ref_fn(*modes, kk, kpar, a, r, 0) for kk in k])
         if len(modes) == 2:
             ref = np.where(np.abs(ms) <= ls, ref, 0)
-        assert_rel_max(fn(name)(LMAX, k, kpar, a, r), ref)
+        # 1d spherical shift: treams' D4 series error (#104)
+        rtol = 1e-10 if name == "sw1d_shift" else 1e-12
+        assert_rel_max(fn(name)(LMAX, k, kpar, a, r), ref, rtol)

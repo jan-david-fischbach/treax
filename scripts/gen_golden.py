@@ -738,6 +738,22 @@ def lattice_rec():
             if len(args) == 2:
                 val = np.where(np.abs(ms) <= ls, val, 0)
             out[f"{name}_{i}"] = val
+    # shifted variants (#40 part 2), same shifts as the real-space golden data plus a
+    # small off-axis shift for sw1d_shift (D4 regime of treams)
+    shifts = {
+        "sw2d_shift": (cases["sw2d"][0], [((0.1, 0.2), (0.2, 0.1, 0.3))]),
+        "sw1d_shift": (1.3, [(0.1, (0.2, 0.1, 0.3)), (0.1, (0.02, -0.03, 0.3))]),
+        "cw1d_shift": (1.3, [(0.1, (0.2, 0.1)), (0.1, (0.2, -0.4))]),
+    }
+    for name, (a, params) in shifts.items():
+        fn = getattr(la, "recsum" + name)
+        args = (lc,) if name.startswith("cw") else (ls, ms)
+        for i, (kpar, r) in enumerate(params):
+            with np.errstate(all="ignore"):
+                val = np.array([fn(*args, kk, kpar, a, r, 0) for kk in k])
+            if len(args) == 2:
+                val = np.where(np.abs(ms) <= ls, val, 0)
+            out[f"{name}_{i}"] = val
     # Wood anomalies: |kpar + G| = k for the 1d lattice (a = 1.3, kpar = 0.1)
     kw = np.array([2 * np.pi / 1.3 - 0.1, 0.1])
     out["wood_k"] = kw

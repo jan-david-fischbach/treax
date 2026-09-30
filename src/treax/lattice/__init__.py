@@ -8,7 +8,7 @@ Available: lattice geometry helpers (``area``, ``volume``, ``reciprocal``, ``cub
 ``cubeedge``, ``diffr_orders_circle``, #37), the Ewald splitting parameter
 ``ewald_eta`` and the zero-point terms ``zero2d``, ``zero3d`` (#38), the real-space
 sums ``realsum*_table`` (#39) and the reciprocal-space sums ``recsum*_table``
-(#40, without the shifted variants).
+(#40).
 
 Design (ADR-005): the adaptive shell loops of treams are replaced by a static,
 host-precomputed point set with masking; all (l, m) and the leading ``K`` axis are
@@ -35,9 +35,12 @@ from ._real import (
     realsumsw3d_table,
 )
 from ._reciprocal import (
+    recsumcw1d_shift_table,
     recsumcw1d_table,
     recsumcw2d_table,
+    recsumsw1d_shift_table,
     recsumsw1d_table,
+    recsumsw2d_shift_table,
     recsumsw2d_table,
     recsumsw3d_table,
 )
@@ -57,9 +60,12 @@ __all__ = [
     "realsumsw2d_table",
     "realsumsw3d_table",
     "reciprocal",
+    "recsumcw1d_shift_table",
     "recsumcw1d_table",
     "recsumcw2d_table",
+    "recsumsw1d_shift_table",
     "recsumsw1d_table",
+    "recsumsw2d_shift_table",
     "recsumsw2d_table",
     "recsumsw3d_table",
     "volume",
