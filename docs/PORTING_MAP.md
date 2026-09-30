@@ -37,7 +37,7 @@ Update the status column in the PR that closes the issue.
 
 | treams | treax | issue | status |
 |---|---|---|---|
-| `sw.pyx` translate, rotate | `sw.py` | [#44](https://github.com/jan-david-fischbach/treax/issues/44) [5.1] | ⬜ |
+| `sw.pyx` translate, rotate | `sw.py` | [#44](https://github.com/jan-david-fischbach/treax/issues/44) [5.1] | ✅ (`translate`, `rotate`, `translate_matrix`, `rotate_matrix`) |
 | `sw.pyx` translate_periodic, periodic_to_pw/cw | `sw.py` | [#45](https://github.com/jan-david-fischbach/treax/issues/45) [5.2] | ⬜ |
 | `cw.pyx` | `cw.py` | [#46](https://github.com/jan-david-fischbach/treax/issues/46) [5.3] | ⬜ |
 | `pw.pyx` | `pw.py` | [#47](https://github.com/jan-david-fischbach/treax/issues/47) [5.4] | ✅ |
