@@ -22,16 +22,19 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 
-from treax.special import incgamma_table, sph_harm_table
+from treax.special import incgamma_table, intkambe_table, sph_harm_table
 
 from . import _real as R
 from ._ewald import zero2d, zero3d
 from ._geometry import reciprocal, volume
 
 __all__ = [
+    "recsumcw1d_shift_table",
     "recsumcw1d_table",
     "recsumcw2d_table",
+    "recsumsw1d_shift_table",
     "recsumsw1d_table",
+    "recsumsw2d_shift_table",
     "recsumsw2d_table",
     "recsumsw3d_table",
 ]
@@ -365,6 +368,181 @@ def _core_rec_cw1d(lmax, n, k, eta, kpar, a, r):
     return _line_core(lmax, n, k, eta, kpar, a, r, cyl=True)
 
 
+# ------------------------------------------------------------ shifted sums
+
+
+def _fact(x):
+    return math.exp(math.lgamma(x + 1))
+
+
+def _redintkambe(nmax, val, kappa, odd):
+    """``_redintkambe`` (_esum.pyx:102-125) for ``nu = 1/2 - n`` or ``nu = -n``.
+
+    ``2 I_{2 nu - 1}(x, -i / kappa) kappa^(2 nu)``, ``x = sqrt(-2 val kappa^2)``, for
+    ``n = 0 .. nmax`` (last axis); ``odd=False``: ``nu = 1/2 - n`` (orders ``-2n``),
+    ``odd=True``: ``nu = -n`` (orders ``-2n - 1``). ``val (..., P)``, ``kappa (...)``
+    (not 0: the shifted sums dispatch to the unshifted ones for a zero shift). For
+    ``val = 0`` it is ``_redincgamma(nu, 0)``, as treams. The Kambe integrals with
+    the imaginary lower limit ``-i / kappa`` are accurate here (#104).
+    """
+    kappa = jnp.where(jnp.real(kappa) < 0, -kappa, kappa)[..., None]
+    zero = val == 0
+    x = jnp.sqrt(-2 * jnp.where(zero, 1.0, val) * kappa**2 + 0j)
+    ns = np.arange(nmax + 1)
+    hi = -1 if odd else 0
+    tab = intkambe_table(hi - 2 * nmax, hi, x, (-1j / kappa))[..., ::-2]  # order n
+    nu = -ns if odd else 0.5 - ns
+    out = 2 * tab * kappa[..., None] ** (2 * nu)
+    at0 = np.array([_redinc_at_zero(v) for v in nu])
+    return jnp.where(zero[..., None], at0, out)
+
+
+def _poly_coef(lmax, kind):
+    """Coefficients ``C[l, m, n, s]`` of treams' ``_s_sum_*`` as polynomials.
+
+    ``_s_sum_sw2d(l, |m|, n, krz, beta) = sum_s C (-krz)^(2n-s) beta^(l-s)``,
+    ``_s_sum_sw1d(l, |m|, n, krho, beta) = sum_s C krho^(2n-s) beta^(l-s)``,
+    ``_s_sum_cw1d(l, n, ky, beta) = sum_s C ky^(2n-s) beta^(l-s)`` (``m`` unused).
+    Closed forms of treams' recurrences; treams' separate ``beta = 0`` branches are
+    the same polynomials at ``beta = 0``.
+    """
+    c = np.zeros((lmax + 1, 2 * lmax + 1, lmax + 1, lmax + 1))
+    for l in range(lmax + 1):  # noqa: E741
+        for m in range(-l, l + 1) if kind != "cw1d" else [0]:
+            am = abs(m)
+            for n in range(lmax + 1):
+                for s in range(n, l + 1):
+                    if kind == "sw2d":
+                        ok = n <= l - am and s <= min(l - am, 2 * n)
+                        ok = ok and (s - (l - am)) % 2 == 0
+                        if ok:
+                            den = _fact(2 * n - s) * _fact((l + am - s) // 2)
+                            den *= _fact((l - am - s) // 2) * _fact(s - n)
+                            c[l, m + lmax, n, s] = 1 / den
+                    elif kind == "sw1d":
+                        stop = l if (l - am) % 2 == 0 else l - 1
+                        ok = am <= n <= stop and s <= min(2 * n - am, l)
+                        ok = ok and (s - am) % 2 == 0
+                        if ok:
+                            den = _fact(n - (s + am) // 2) * _fact(n - (s - am) // 2)
+                            den *= _fact(s - n) * _fact(l - s)
+                            c[l, m + lmax, n, s] = 1 / den
+                    elif s <= 2 * n and n <= l:
+                        den = _fact(2 * n - s) * _fact(l - s) * _fact(s - n)
+                        c[l, lmax, n, s] = _fact(l) * (-1) ** s / (2**s * den)
+    return c
+
+
+def _poly_terms(coef, w, u, beta, lmax):
+    """``sum_{n,s} coef[l,m,n,s] u^(2n-s) beta^(l-s) w[..., p, n]`` -> (..., p, l, m).
+
+    ``u (...)`` (per batch entry), ``beta (..., p)``, ``w (..., p, n)``.
+    """
+    ls, ns, ss = np.arange(lmax + 1), np.arange(lmax + 1), np.arange(lmax + 1)
+    upow = u[..., None] ** np.arange(2 * lmax + 1)  # (..., e)
+    bpow = beta[..., None] ** np.arange(lmax + 1)  # (..., p, e)
+    ui = np.clip(2 * ns[:, None] - ss[None, :], 0, 2 * lmax)  # (n, s)
+    bi = np.clip(ls[:, None] - ss[None, :], 0, lmax)  # (l, s)
+    return jnp.einsum(
+        "lmns,...ns,...pls,...pn->...plm", coef, upow[..., ui], bpow[..., bi], w
+    )
+
+
+@R._core
+def _core_rec_sw2d_shift(lmax, n, k, eta, kpar, a, r):
+    b = reciprocal(a)
+    rz = r[..., 2]
+    inplane = jnp.abs(rz) < 1e-100
+    rz = jnp.where(inplane, 1.0, rz)
+    krz = k * rz
+    coef = _poly_coef(lmax, "sw2d")
+    ms = np.arange(-lmax, lmax + 1)
+    macc = (2 * eta[..., None] ** 2) ** np.arange(lmax + 1) / (
+        eta[..., None] * np.sqrt(2)
+    )
+
+    def terms(q, beta, zero):
+        beta = jnp.where(zero, 0.0, beta)
+        phi = jnp.where(zero, 0.0, jnp.arctan2(q[..., 1], q[..., 0]))
+        w = _redintkambe(lmax, _branch(_val(beta, eta)), krz * eta, odd=False)
+        w = w * macc[..., None, :]
+        t = _poly_terms(coef, w, -krz, beta, lmax)
+        return t * jnp.exp(1j * ms * phi[..., None, None])
+
+    s = _sum(2, n, b, k, kpar, r[..., :2], terms)
+    pref = np.zeros((lmax + 1, 2 * lmax + 1), complex)
+    for l in range(lmax + 1):  # noqa: E741
+        for m in range(-l, l + 1):
+            pref[l, m + lmax] = (
+                math.sqrt(2 * l + 1)
+                * (-1j) ** m
+                * math.exp(0.5 * (math.lgamma(l + m + 1) + math.lgamma(l - m + 1)))
+                / (-2) ** l
+            )
+    s = s * pref / (jnp.abs(volume(a)) * k**2)[..., None, None]
+    s2 = R._CORES["rec_sw2d"](lmax, n, k, eta, kpar, a, r[..., :2])
+    return jnp.where(inplane[..., None, None], s2, s)
+
+
+@R._core
+def _core_rec_sw1d_shift(lmax, n, k, eta, kpar, a, r):
+    b = 2 * np.pi / a
+    rho = jnp.hypot(r[..., 0], r[..., 1])
+    onaxis = (jnp.abs(r[..., 0]) < 1e-100) & (jnp.abs(r[..., 1]) < 1e-100)
+    rho = jnp.where(onaxis, 1.0, rho)
+    krho = k * rho
+    coef = _poly_coef(lmax, "sw1d")
+    macc = (0.5 * eta[..., None] ** 2) ** np.arange(lmax + 1)
+
+    def terms(q, beta, zero):
+        beta = jnp.where(zero, 0.0, beta)
+        w = _redintkambe(lmax, _branch(_val(beta, eta)), krho * eta, odd=True)
+        return _poly_terms(coef, w * macc[..., None, :], krho, beta, lmax)
+
+    s = _sum(1, n, b, k, kpar, r[..., 2], terms)
+    pref = np.zeros((lmax + 1, 2 * lmax + 1), complex)
+    for l in range(lmax + 1):  # noqa: E741
+        for m in range(-l, l + 1):
+            pref[l, m + lmax] = (
+                -1j
+                * math.sqrt((2 * l + 1) / math.pi)
+                * (-1j) ** (l - m)
+                * math.exp(0.5 * (math.lgamma(l + m + 1) + math.lgamma(l - m + 1)))
+                / 2
+            )
+    ms = np.arange(-lmax, lmax + 1)
+    phase = jnp.exp(1j * ms * jnp.arctan2(-r[..., 1], -r[..., 0])[..., None])
+    s = s * pref * phase[..., None, :] / (jnp.abs(a) * k)[..., None, None]
+    s1 = R._CORES["rec_sw1d"](lmax, n, k, eta, kpar, a, r[..., 2])
+    s1 = jnp.where(ms == 0, s1[..., None], 0)
+    return jnp.where(onaxis[..., None, None], s1, s)
+
+
+@R._core
+def _core_rec_cw1d_shift(lmax, n, k, eta, kpar, a, r):
+    b = 2 * np.pi / a
+    online = jnp.abs(r[..., 1]) < 1e-100
+    ky = k * jnp.where(online, 1.0, r[..., 1])
+    coef = _poly_coef(lmax, "cw1d")[:, lmax]  # (L, n, s)
+    sign = (-1.0) ** np.arange(lmax + 1)  # ky -> -ky for l < 0
+    coef = np.stack([coef, coef * sign], axis=1)  # (L, 2, n, s): l >= 0, l < 0
+    macc = (2 * eta[..., None] ** 2) ** np.arange(lmax + 1) / (
+        np.sqrt(2) * eta[..., None]
+    )
+
+    def terms(q, beta, zero):
+        beta = jnp.where(zero, 0.0, beta)
+        w = _redintkambe(lmax, _branch(_val(beta, eta)), ky * eta, odd=False)
+        return _poly_terms(coef, w * macc[..., None, :], ky, beta, lmax)
+
+    s = _sum(1, n, b, k, kpar, r[..., 0], terms)  # (..., |l|, sign)
+    ls = np.arange(-lmax, lmax + 1)
+    s = s[..., np.abs(ls), (ls < 0).astype(int)]
+    s = 2 * (-1j) ** ls * s / (np.sqrt(np.pi) * jnp.abs(a) * k)[..., None]
+    s1 = R._CORES["rec_cw1d"](lmax, n, k, eta, kpar, a, r[..., 0])
+    return jnp.where(online[..., None], s1, s)
+
+
 # ------------------------------------------------------------------ public API
 
 
@@ -491,7 +669,78 @@ def recsumcw1d_table(
     return _line("rec_cw1d", lmax, k, kpar, a, r, eta, nshells)
 
 
+def _shift1d(name, lmax, k, kpar, a, r, eta, nshells, nr):
+    a = R._lattice(a, 1)
+    k, eta = R._prep(k, eta, a, 1)
+    r = R._vec(r, nr)
+    k, eta, kpar, _ = R._batch1d(k, eta, R._scalar(kpar), r[..., 0])
+    r = jnp.broadcast_to(r, k.shape + (nr,))
+    n = _nshells(nshells, 1, lmax, k, kpar, a, eta)
+    return R._run(name, lmax, n, k, eta, kpar, a, r)
+
+
+def recsumsw2d_shift_table(
+    lmax: int,
+    k: ArrayLike,
+    kpar: ArrayLike,
+    a: ArrayLike,
+    r: ArrayLike,
+    eta: ArrayLike = 0,
+    *,
+    nshells: int | None = None,
+) -> jnp.ndarray:
+    """Reciprocal-space sum of a 2d lattice with an out-of-plane shift (sw).
+
+    Port of ``recsumsw2d_shift`` (``_esum.pyx:1076-1143``) with ``_n_sum_sw2d``,
+    ``_s_sum_sw2d`` and ``_redintkambe``; for ``|r_z| < 1e-100`` it is
+    :func:`recsumsw2d_table` of ``(r_x, r_y)``. ``r`` has shape ``(..., 3)``.
+    """
+    return _plane("rec_sw2d_shift", 2, lmax, k, kpar, a, r, eta, nshells, rdim=3)
+
+
+def recsumsw1d_shift_table(
+    lmax: int,
+    k: ArrayLike,
+    kpar: ArrayLike,
+    a: ArrayLike,
+    r: ArrayLike,
+    eta: ArrayLike = 0,
+    *,
+    nshells: int | None = None,
+) -> jnp.ndarray:
+    """Reciprocal-space sum of a 1d lattice (along z) with an off-axis shift (sw).
+
+    Port of ``recsumsw1d_shift`` (``_esum.pyx:1264-1327``) with ``_n_sum_sw1d`` and
+    ``_s_sum_sw1d``; on the axis it is :func:`recsumsw1d_table` at ``r_z`` for
+    ``m = 0`` and 0 otherwise. ``r`` has shape ``(..., 3)``; returns
+    ``(..., lmax + 1, 2 lmax + 1)``.
+    """
+    return _shift1d("rec_sw1d_shift", lmax, k, kpar, a, r, eta, nshells, 3)
+
+
+def recsumcw1d_shift_table(
+    lmax: int,
+    k: ArrayLike,
+    kpar: ArrayLike,
+    a: ArrayLike,
+    r: ArrayLike,
+    eta: ArrayLike = 0,
+    *,
+    nshells: int | None = None,
+) -> jnp.ndarray:
+    """Reciprocal-space sum of a 1d lattice (along x) with an off-axis shift (cw).
+
+    Port of ``recsumcw1d_shift`` (``_esum.pyx:1471-1519``) with ``_n_sum_cw1d`` and
+    ``_s_sum_cw1d``; for ``|r_y| < 1e-100`` it is :func:`recsumcw1d_table` at
+    ``r_x``. ``r`` has shape ``(..., 2)``; returns ``(..., 2 lmax + 1)``.
+    """
+    return _shift1d("rec_cw1d_shift", lmax, k, kpar, a, r, eta, nshells, 2)
+
+
 for _f in (
+    recsumsw2d_shift_table,
+    recsumsw1d_shift_table,
+    recsumcw1d_shift_table,
     recsumsw3d_table,
     recsumsw2d_table,
     recsumcw2d_table,

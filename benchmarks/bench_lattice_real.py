@@ -63,6 +63,29 @@ def _rec_treams3(lmax, n, ks, kpar, a, r):
     return la.recsumsw3d(ls, np.where(ok, ms, 0), ks[:, None, None], kpar, a, r, 0)
 
 
+def _shift_args2(k, lmax):
+    from treax.lattice import _reciprocal
+
+    ks = np.linspace(0.5, 5, k)
+    kpar, r = np.array([0.1, 0.2]), np.array([0.2, 0.1, 0.3])
+    eta = lattice.ewald_eta(0, ks, A2, 2)
+    return (lmax, _reciprocal._rec_nshells(2, lmax, ks, kpar, A2, eta), ks, kpar, A2, r)
+
+
+def _shift_treax2(lmax, n, ks, kpar, a, r):
+    return lattice.recsumsw2d_shift_table(lmax, ks, kpar, a, r, nshells=n)
+
+
+def _shift_treams2(lmax, n, ks, kpar, a, r):
+    import treams.lattice as la
+
+    ls = np.arange(lmax + 1)[:, None]
+    ms = np.arange(-lmax, lmax + 1)[None, :]
+    ok = np.abs(ms) <= ls
+    m = np.where(ok, ms, 0)
+    return la.recsumsw2d_shift(ls, m, ks[:, None, None], kpar, a, r, 0)
+
+
 def _treams3(lmax, n, ks, kpar, a, r):
     import treams.lattice as la
 
@@ -105,6 +128,16 @@ CASES = [
         make_inputs=_rec_args3,
         treax_fn=_rec_treax3,
         treams_fn=_rec_treams3,
+        grid=dict(k=[1, 64], lmax=[3, 8]),
+        quick_grid=dict(k=[1], lmax=[3]),
+        static_argnums=(0, 1),
+        evals=lambda k, lmax: k,
+    ),
+    Case(
+        name="lattice.recsumsw2d_shift_table",
+        make_inputs=_shift_args2,
+        treax_fn=_shift_treax2,
+        treams_fn=_shift_treams2,
         grid=dict(k=[1, 64], lmax=[3, 8]),
         quick_grid=dict(k=[1], lmax=[3]),
         static_argnums=(0, 1),
