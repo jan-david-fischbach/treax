@@ -110,6 +110,7 @@ class TestExp1:
             shape=(4,),
         )
     )
+    @pytest.mark.slow  # mpmath per example; fixed mpmath grids run by default
     def test_hypothesis_mpmath(self, z):
         assert_allclose_c(special.exp1(z), mp_e1(z, cache=False), rtol=RTOL_MP)
 
@@ -188,7 +189,8 @@ class TestExp1:
         )
         chex.assert_shape(out, (4, 9))
         x = rng.uniform(0.1, 30, (3, 5))
-        check_transformations(special.exp1, (x,), k_axis_arg=0, check_grads_order=2)
+        # order 2: test_special_gradients.py (exp1_real)
+        check_transformations(special.exp1, (x,), k_axis_arg=0, check_grads_order=1)
 
     def test_derivative(self):
         z = _fixed_points()

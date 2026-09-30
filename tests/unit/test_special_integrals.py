@@ -226,7 +226,8 @@ class TestApi:
         t = special.incgamma_table(-4, 2, z)
         chex.assert_shape(t, (3, 4, 7))
         th = special.incgamma_table(-4, 2, z, half=True)
-        for j, n in enumerate(range(-4, 3)):
+        # the scalar API compiles one table per order: check the ends and order 0
+        for j, n in [(0, -4), (4, 0), (6, 2)]:
             assert_allclose_c(t[..., j], special.incgamma(n, z), **TIGHT)
             assert_allclose_c(th[..., j], special.incgamma(n + 0.5, z), **TIGHT)
 
@@ -283,6 +284,7 @@ class TestTransformations:
         )
         chex.assert_shape(out, (3, 5, 8))
 
+    @pytest.mark.slow  # eager numerical check_grads; also in test_special_gradients.py
     def test_grads_numerical(self):
         # one point per region: series, continued fraction, near the cut, top series
         z = np.array([0.3 + 0.2j, 5 + 3j, -6 + 0.5j, 0.8 - 1.5j])

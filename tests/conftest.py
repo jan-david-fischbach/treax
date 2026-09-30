@@ -22,6 +22,35 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "treax"))
 
 def pytest_addoption(parser):
     parser.addoption("--runslow", action="store_true", help="run slow tests")
+    parser.addoption(
+        "--no-jax-cache",
+        action="store_true",
+        help="do not use the persistent JAX compilation cache",
+    )
+
+
+def pytest_configure(config):
+    """Persistent JAX compilation cache shared by all test modules and workers.
+
+    ``_clear_jax_caches`` drops the in-memory executables after every module (memory,
+    see there), and each module compiles the same kernels again (the Kambe, Bessel and
+    incomplete gamma tables dominate the suite's run time). With the on-disk cache
+    those recompilations, including those of the other xdist workers, are cache hits.
+    The cache persists between runs; entries are keyed by the computation and the
+    JAX/XLA version, so stale entries are never used. Location:
+    ``$TREAX_JAX_CACHE_DIR`` or ``.pytest_cache/jax``; ``--no-jax-cache`` disables it.
+    """
+    if config.getoption("--no-jax-cache"):
+        return
+    import jax
+
+    path = os.environ.get("TREAX_JAX_CACHE_DIR") or os.path.join(
+        str(config.rootpath), ".pytest_cache", "jax"
+    )
+    jax.config.update("jax_compilation_cache_dir", path)
+    # cache everything that takes noticeable time to compile
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.1)
+    jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -71,7 +100,8 @@ def _clear_jax_caches():
     module's jit cache alive grew a sequential run to 4.3 GB and crashed XLA's
     compiler late in the suite (segfault in ``backend_compile_and_load``); two CI
     workers exceeded the runner's memory (the runner is killed, exit code 143).
-    Clearing per module: 2.3 GB peak, no crash.
+    Clearing per module: 2.3 GB peak, no crash. Recompilations then hit the persistent
+    compilation cache (``pytest_configure``).
     """
     yield
     import jax

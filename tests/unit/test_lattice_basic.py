@@ -199,11 +199,13 @@ class TestTransformations:
         fn = functools.partial(lattice.ewald_eta, 0.0, dim=d)
         check_transformations(fn, (k, a), k_axis_arg=0, vmap_argnums=0)
 
-    @pytest.mark.parametrize("name", ["zero2d", "zero3d"])
+    # zero3d: same pattern, other incgamma order (incgamma has its own tests)
+    @pytest.mark.parametrize(
+        "name", ["zero2d", pytest.param("zero3d", marks=pytest.mark.slow)]
+    )
     def test_zero(self, name):
-        eta = jnp.array([0.4, 1.0, 2.5, 1.2 + 0.3j])
-        check_transformations(getattr(lattice, name), (eta[:3],), k_axis_arg=0)
-        check_transformations(getattr(lattice, name), (eta,), k_axis_arg=0, grad=False)
+        eta = jnp.array([0.4, 1.0, 2.5])  # complex eta: TestGolden.test_zero
+        check_transformations(getattr(lattice, name), (eta,), k_axis_arg=0)
 
 
 # ------------------------------------------------------------------------ oracle

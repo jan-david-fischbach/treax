@@ -98,6 +98,16 @@ If a single test file needs more than a few minutes, the usual cause is XLA comp
 (for example a large unrolled `fori_loop`, or a no-jit call that recompiles for every
 shape). Fix the compile cost; do not wait it out.
 
+**Keep the default suite fast.** Compiled executables are reused across test modules,
+xdist workers and runs through JAX's persistent compilation cache
+(`.pytest_cache/jax`, set up in `tests/conftest.py`; `--no-jax-cache` disables it). Write
+tests that reuse compilations: batch several cases into one call instead of one call
+per case, and prefer one `check_transformations` battery per code path. Order-2
+gradients belong in `tests/unit/test_special_gradients.py`, not in every battery. Mark a
+test `@pytest.mark.slow` only if it cannot be made cheaper and cheaper tests cover the
+same code. CI does not run slow tests; run them locally (`uv run pytest --runslow -m
+slow tests/unit/test_<module>.py`) after larger changes to the code they cover.
+
 ## Multi-agent workflow
 
 When a coordinator agent hands issues to worker agents:
