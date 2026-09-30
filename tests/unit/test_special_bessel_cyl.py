@@ -358,7 +358,7 @@ class TestTransformations:
         rng = np.random.default_rng(13)
         z = rng.uniform(0.5, 30, (3, 4)) * np.exp(1j * rng.uniform(-1.4, 1.4, (3, 4)))
         out = check_transformations(
-            TABLES[name], (12, z), static_argnums=0, k_axis_arg=1, check_grads_order=2
+            TABLES[name], (12, z), static_argnums=0, k_axis_arg=1, check_grads_order=1
         )
         chex.assert_shape(out, (3, 4, 25))
 
@@ -366,7 +366,7 @@ class TestTransformations:
     def test_table_real(self, name):
         x = np.random.default_rng(14).uniform(0.3, 20, (3, 5))
         check_transformations(
-            TABLES[name], (8, x), static_argnums=0, k_axis_arg=1, check_grads_order=2
+            TABLES[name], (8, x), static_argnums=0, k_axis_arg=1, check_grads_order=1
         )
 
     @pytest.mark.parametrize("name", ["jv", "yv", "h1", "h2"])

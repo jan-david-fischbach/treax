@@ -81,8 +81,19 @@ def _scaled(f, args):
 
 
 #: second-order checks that take 5-11 s each (compiling nested JVPs of the seeds);
-#: run with --runslow. jv_real and incgamma_int cover the same code at order 2.
-SLOW_ORDER2 = {"hankel1", "hankel2_d", "yv", "jv", "incgamma_half"}
+#: run with --runslow. jv_real, incgamma_int and wignersmalld cover the same code at
+#: order 2; intkambe keeps its order-1 check.
+SLOW_ORDER2 = {
+    "hankel1",
+    "hankel2_d",
+    "yv",
+    "jv",
+    "incgamma_half",
+    # 20-50 s each: the nested JVPs of the Kambe recursions and the complex Wigner d
+    "intkambe",
+    "intkambe_real",
+    "wignersmalld_complex",
+}
 
 
 def _params():

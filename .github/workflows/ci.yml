@@ -50,6 +50,12 @@ jobs:
           cache-suffix: test-py${{ matrix.python }}
       # Golden data only: treams is not installed, so `oracle` tests auto-skip.
       - run: uv sync --locked --extra test
+      - uses: actions/cache@v4
+        with:
+          # persistent JAX compilation cache (tests/conftest.py); keyed per lock file
+          path: .pytest_cache/jax
+          key: jax-cache-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
+          restore-keys: jax-cache-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}-
       - run: uv run --no-sync pytest -n auto
 
   oracle:
@@ -66,4 +72,10 @@ jobs:
           enable-cache: true
           cache-suffix: oracle
       - run: uv sync --locked --extra test --extra oracle
+      - uses: actions/cache@v4
+        with:
+          # persistent JAX compilation cache (tests/conftest.py); keyed per lock file
+          path: .pytest_cache/jax
+          key: jax-cache-oracle-${{ hashFiles('uv.lock') }}-${{ github.sha }}
+          restore-keys: jax-cache-oracle-${{ hashFiles('uv.lock') }}-
       - run: uv run --no-sync pytest -n auto -m oracle

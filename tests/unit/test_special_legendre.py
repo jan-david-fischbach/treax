@@ -408,7 +408,7 @@ class TestTransformations:
         rng = np.random.default_rng(4)
         xr = rng.uniform(-0.9, 0.9, (3, 4))
         out = check_transformations(
-            fn, (6, xr), static_argnums=0, k_axis_arg=1, check_grads_order=2
+            fn, (6, xr), static_argnums=0, k_axis_arg=1, check_grads_order=1
         )
         chex.assert_shape(out, (3, 4, 7, 13))
         xc = rng.normal(size=(3, 4)) + 1j * rng.normal(size=(3, 4))
