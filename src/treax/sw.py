@@ -1,10 +1,12 @@
 """Spherical-wave kernels (port of treams/sw.pyx). Issues E5.1, E5.2.
 
-Available (#44): ``translate`` and ``rotate`` with treams' elementwise signatures, and
-the matrix forms ``translate_matrix``/``rotate_matrix`` for static mode sets (the
-``K`` axis on ``k``). Planned: ``translate_periodic``, ``periodic_to_pw``,
-``periodic_to_cw`` (#45).
+Available: ``translate`` and ``rotate`` with treams' elementwise signatures, and the
+matrix forms ``translate_matrix``/``rotate_matrix`` for static mode sets (the ``K``
+axis on ``k``, #44); ``periodic_to_pw`` and ``periodic_to_cw`` (#45). Planned:
+``translate_periodic`` (#45).
 """
+
+import math
 
 import numpy as np
 from jax import numpy as jnp
@@ -13,7 +15,14 @@ from jax.typing import ArrayLike
 from treax import _config
 from treax import special as sp
 
-__all__ = ["rotate", "rotate_matrix", "translate", "translate_matrix"]
+__all__ = [
+    "periodic_to_cw",
+    "periodic_to_pw",
+    "rotate",
+    "rotate_matrix",
+    "translate",
+    "translate_matrix",
+]
 
 
 def _poltype(poltype):
@@ -212,3 +221,138 @@ def rotate_matrix(
         lo[:, None], mo[:, None], po[:, None], li[None, :], mi[None, :], pi[None, :],
         phi, theta, psi,
     )  # fmt: skip
+
+
+def _tau_pi(l, m, costheta):  # noqa: E741
+    """``tau_lm``, ``pi_lm`` at ``costheta`` for static ``l``, ``m`` (broadcast)."""
+    costheta = jnp.asarray(costheta)
+    costheta = costheta.astype(jnp.result_type(costheta.dtype, complex))
+    lmax = int(max(np.max(l), np.max(np.abs(m)), 1))
+    shape = jnp.broadcast_shapes(l.shape, m.shape, costheta.shape)
+    lc, mc = np.clip(l, 0, lmax), np.clip(m, -lmax, lmax)
+    idx = jnp.asarray(np.broadcast_to(lc * (2 * lmax + 1) + mc + lmax, shape))
+
+    def gather(t):
+        flat = t.reshape(t.shape[:-2] + (-1,))
+        flat = jnp.broadcast_to(flat, shape + flat.shape[-1:])
+        return jnp.take_along_axis(flat, idx[..., None], -1)[..., 0]
+
+    return gather(sp.tau_fun_table(lmax, costheta)), gather(
+        sp.pi_fun_table(lmax, costheta)
+    )
+
+
+def _norm(l, m):  # noqa: E741
+    """``sqrt(pi (2l+1) / (l (l+1))) sqrt((l-m)!/(l+m)!)``; NaN for ``|m| > l``."""
+    out = np.full(np.broadcast_shapes(l.shape, m.shape), np.nan)
+    for idx in np.ndindex(out.shape):
+        li = int(np.broadcast_to(l, out.shape)[idx])
+        mi = int(np.broadcast_to(m, out.shape)[idx])
+        if li >= 1 and abs(mi) <= li:
+            lg = 0.5 * (math.lgamma(li - mi + 1) - math.lgamma(li + mi + 1))
+            out[idx] = math.sqrt(math.pi * (2 * li + 1) / (li * (li + 1))) * math.exp(
+                lg
+            )
+    return out
+
+
+def _ints(*vals):
+    return [np.asarray(v).astype(np.int64) for v in vals]
+
+
+def periodic_to_pw(
+    kx: ArrayLike,
+    ky: ArrayLike,
+    kz: ArrayLike,
+    pol: ArrayLike,
+    l: ArrayLike,  # noqa: E741
+    m: ArrayLike,
+    qol: ArrayLike,
+    area: ArrayLike,
+    poltype: str | None = None,
+) -> jnp.ndarray:
+    """Coefficient of a 2d periodic array of spherical waves as plane waves.
+
+    Port of ``treams.sw.periodic_to_pw`` (``sw.pyx:660-700, 830``):
+    ``sqrt(pi (2l+1)/(l(l+1))) sqrt((l-m)!/(l+m)!) e^{i m phi} (-i)^l``
+    ``(tau + (2 pol - 1) pi) / (A k kz)`` (helicity, equal polarizations; parity:
+    ``tau``/``pi`` for equal/opposite ones), ``cos theta = kz / k``. As treams,
+    ``kz = 0`` is replaced by ``1e-20 + 1e-20 i`` and ``kz`` is taken with
+    ``Im kz >= 0`` (``Re kz > 0`` if real) in the denominator.
+
+    Args:
+        kx: x component of the plane wave (real).
+        ky: y component of the plane wave (real).
+        kz: z component of the plane wave (real or complex).
+        pol: Polarization of the plane wave.
+        l: Static degree(s) of the spherical waves.
+        m: Static order(s) of the spherical waves.
+        qol: Polarization of the spherical waves.
+        area: Unit cell area.
+        poltype: ``"helicity"`` or ``"parity"``; default ``treax._config.POLTYPE``.
+
+    Returns:
+        Complex array with the broadcast shape of all arguments.
+    """
+    helicity = _poltype(poltype) == "helicity"
+    l, m = _ints(l, m)  # noqa: E741
+    kx, ky = jnp.asarray(kx), jnp.asarray(ky)
+    kz = jnp.asarray(kz).astype(complex)
+    k = jnp.sqrt(kx * kx + ky * ky + kz * kz)
+    tau, pi = _tau_pi(l, m, kz / k)
+    kzs = jnp.where(kz == 0, 1e-20 + 1e-20j, kz)
+    flip = (jnp.imag(kzs) < 0) | ((jnp.imag(kzs) == 0) & (jnp.real(kzs) < 0))
+    kzs = jnp.where(flip, -kzs, kzs)
+    phi = jnp.arctan2(ky, kx)
+    pref = (
+        _norm(l, m) * (-1j) ** l * jnp.exp(1j * m * phi) / (jnp.asarray(area) * k * kzs)
+    )
+    pol, qol = jnp.asarray(pol), jnp.asarray(qol)
+    if helicity:
+        return jnp.where(pol == qol, pref * (tau + (2 * pol - 1) * pi), 0j)
+    return pref * jnp.where(pol == qol, tau, pi)
+
+
+def periodic_to_cw(
+    kz: ArrayLike,
+    mu: ArrayLike,
+    pol: ArrayLike,
+    l: ArrayLike,  # noqa: E741
+    m: ArrayLike,
+    qol: ArrayLike,
+    k: ArrayLike,
+    a: ArrayLike,
+    poltype: str | None = None,
+) -> jnp.ndarray:
+    """Coefficient of a 1d periodic array of spherical waves as cylindrical waves.
+
+    Port of ``treams.sw.periodic_to_cw`` (``sw.pyx:866-900, 976``): for ``mu == m``
+    ``sqrt(pi (2l+1)/(l(l+1))) sqrt((l-m)!/(l+m)!) (-i)^(l-m) / 2`` times
+    ``tau + (2 pol - 1) pi`` (helicity, equal polarizations) or ``tau``/``pi``
+    (parity) at ``cos theta = kz / k``, divided by ``a k``; 0 otherwise.
+
+    Args:
+        kz: z component of the cylindrical waves.
+        mu: Static order(s) of the cylindrical waves.
+        pol: Polarization of the cylindrical waves.
+        l: Static degree(s) of the spherical waves.
+        m: Static order(s) of the spherical waves.
+        qol: Polarization of the spherical waves.
+        k: Wave number.
+        a: Lattice constant.
+        poltype: ``"helicity"`` or ``"parity"``; default ``treax._config.POLTYPE``.
+
+    Returns:
+        Complex array with the broadcast shape of all arguments.
+    """
+    helicity = _poltype(poltype) == "helicity"
+    l, m, mu = _ints(l, m, mu)  # noqa: E741
+    k = jnp.asarray(k)
+    tau, pi = _tau_pi(l, m, jnp.asarray(kz) / k)
+    pref = _norm(l, m) * 0.5 * (-1j) ** (l - m) / (jnp.asarray(a) * k)
+    pol, qol = jnp.asarray(pol), jnp.asarray(qol)
+    if helicity:
+        val = jnp.where(pol == qol, pref * (tau + (2 * pol - 1) * pi), 0j)
+    else:
+        val = pref * jnp.where(pol == qol, tau, pi)
+    return jnp.where(mu == m, val, 0j)
