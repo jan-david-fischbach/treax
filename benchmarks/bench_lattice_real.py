@@ -86,6 +86,30 @@ def _shift_treams2(lmax, n, ks, kpar, a, r):
     return la.recsumsw2d_shift(ls, m, ks[:, None, None], kpar, a, r, 0)
 
 
+def _lsum_args(k, lmax):
+    from treax.lattice import _reciprocal
+
+    ks = np.linspace(0.5, 5, k)
+    kpar, r = np.array([0.1, 0.2, 0.3]), np.array([0.2, 0.1, 0.35])
+    eta = lattice.ewald_eta(0, ks, A3, 3)
+    n_real = lattice._real._real_nshells(3, lmax, ks, A3, r[None], eta, 0)
+    n_rec = _reciprocal._rec_nshells(3, lmax, ks, kpar, A3, eta)
+    return (lmax, max(n_real, n_rec), ks, kpar, A3, r)
+
+
+def _lsum_treax3(lmax, n, ks, kpar, a, r):
+    return lattice.lsumsw3d_table(lmax, ks, kpar, a, r, nshells=n)
+
+
+def _lsum_treams3(lmax, n, ks, kpar, a, r):
+    import treams.lattice as la
+
+    ls = np.arange(lmax + 1)[:, None]
+    ms = np.arange(-lmax, lmax + 1)[None, :]
+    m = np.where(np.abs(ms) <= ls, ms, 0)
+    return la.lsumsw3d(ls, m, ks[:, None, None], kpar, a, r, 0)
+
+
 def _treams3(lmax, n, ks, kpar, a, r):
     import treams.lattice as la
 
@@ -142,5 +166,16 @@ CASES = [
         quick_grid=dict(k=[1], lmax=[3]),
         static_argnums=(0, 1),
         evals=lambda k, lmax: k,
+    ),
+    Case(
+        name="lattice.lsumsw3d_table",
+        make_inputs=_lsum_args,
+        treax_fn=_lsum_treax3,
+        treams_fn=_lsum_treams3,
+        grid=dict(k=[1, 16, 256], lmax=[4]),
+        quick_grid=dict(k=[1], lmax=[4]),
+        static_argnums=(0, 1),
+        evals=lambda k, lmax: k,
+        treams_max_evals=256,
     ),
 ]
