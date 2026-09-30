@@ -138,3 +138,57 @@ class TestOracle:
             np.testing.assert_allclose(
                 sw.rotate(*args), tsw.rotate(*args), rtol=1e-12, atol=1e-14
             )
+
+
+class TestPeriodicTreamsUnit:
+    def test_periodic_to_cw(self):
+        expect = -1.1890388773999045e-17 + 0.19418478507072567j
+        assert isclose(sw.periodic_to_cw(1, 2, 0, 3, 2, 0, 3, 2), expect, abs_tol=1e-16)
+        assert sw.periodic_to_cw(1, 2, 0, 3, -2, 0, 3, 2) == 0
+        par = {"poltype": "parity"}
+        assert isclose(
+            sw.periodic_to_cw(1, 1, 0, 3, 1, 0, 3, 2, **par), -0.15197363286501506
+        )
+        assert isclose(
+            sw.periodic_to_cw(1, 1, 1, 3, 1, 0, 3, 2, **par), -0.02171051898071644
+        )
+        assert sw.periodic_to_cw(1, 2, 0, 3, -2, 0, 3, 2, **par) == 0
+
+    def test_periodic_to_pw(self):
+        expect = -0.021612980340836 + 0.015904360513006j
+        assert isclose(sw.periodic_to_pw(1, 2, 3 + 4j, 0, 5, -4, 0, 2), expect)
+        assert sw.periodic_to_pw(1, 2, 3 + 4j, 0, 5, -4, 1, 2) == 0
+        x = complex(sw.periodic_to_pw(1, 2, 0, 0, 5, -4, 0, 2))
+        assert abs(x) > 1e16 and isclose(x.real / x.imag, -1.823529411764707)
+        expect = -0.015256789234245 - 0.004449896859988j
+        assert isclose(sw.periodic_to_pw(1, 2, -3, 0, 5, -4, 0, 2), expect)
+        par = {"poltype": "parity"}
+        expect = 0.034026205422735 + 0.009924309914964j
+        assert isclose(sw.periodic_to_pw(1, 2, 3, 1, 5, -4, 1, 2, **par), expect)
+        expect = -0.049282994656980 - 0.014374206774952j
+        assert isclose(sw.periodic_to_pw(1, 2, 3, 1, 5, -4, 0, 2, **par), expect)
+        x = complex(sw.periodic_to_pw(1, 2, 0, 1, 5, -4, 1, 2, **par))
+        assert abs(x) > 1e16 and isclose(x.real / x.imag, -1.823529411764707)
+        expect = -0.562764396508645 + 1.929477930886781j
+        assert isclose(sw.periodic_to_pw(1, 2, -3j, 1, 5, -4, 1, 2, **par), expect)
+
+
+@pytest.mark.oracle
+class TestPeriodicOracle:
+    @pytest.mark.parametrize("poltype", ["helicity", "parity"])
+    def test_random(self, poltype):
+        tsw = pytest.importorskip("treams.sw")
+        rng = np.random.default_rng(45)
+        ls, ms = special.vsw_modes(4)
+        for _ in range(4):
+            kx, ky = rng.uniform(-2, 2, 2)
+            kz = rng.uniform(-2, 2) + 1j * rng.uniform(-0.5, 0.5)
+            for p, q in ((0, 0), (1, 1), (0, 1)):
+                args = (kx, ky, kz, p, ls, ms, q, 1.7, poltype)
+                np.testing.assert_allclose(
+                    sw.periodic_to_pw(*args), tsw.periodic_to_pw(*args), rtol=1e-12
+                )
+                args = (kz.real, ms, p, ls, ms, q, 2.3 + 0.1j, 1.2, poltype)
+                np.testing.assert_allclose(
+                    sw.periodic_to_cw(*args), tsw.periodic_to_cw(*args), rtol=1e-12
+                )
