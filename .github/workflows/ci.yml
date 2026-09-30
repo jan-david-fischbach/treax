@@ -21,9 +21,11 @@ permissions:
 env:
   UV_CACHE_DIR: ${{ github.workspace }}/../uv-cache
 
+# A newer run on the same PR or branch (also main) cancels the older one: only the
+# latest commit is tested in full, which keeps the single self-hosted runner free.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   lint:
