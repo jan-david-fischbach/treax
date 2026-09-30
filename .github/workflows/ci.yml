@@ -1,8 +1,13 @@
 name: CI
+# CI load: PRs test one Python version (3.13, with treams, so the oracle tests run in
+# the same job); pushes to main run the full 3.11-3.13 matrix. Docs-only changes skip
+# CI entirely.
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +43,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '["3.13"]' || '["3.11", "3.12", "3.13"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,34 +55,17 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-suffix: test-py${{ matrix.python }}
-      # Golden data only: treams is not installed, so `oracle` tests auto-skip.
-      - run: uv sync --locked --extra test
+      # py3.13 installs treams, so its run includes the `oracle` tests (live
+      # comparison); on the other versions they auto-skip (golden data only).
+      - run: >-
+          uv sync --locked --extra test
+          ${{ matrix.python == '3.13' && '--extra oracle' || '' }}
       - uses: actions/cache@v4
         with:
           # persistent JAX compilation cache (tests/conftest.py); keyed per lock file
           path: .pytest_cache/jax
           key: jax-cache-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
           restore-keys: jax-cache-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}-
-      - run: uv run --no-sync pytest -n auto
-
-  oracle:
-    name: oracle (treams, py3.13)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.2.0
-        with:
-          python-version: "3.13"
-          enable-cache: true
-          cache-suffix: oracle
-      - run: uv sync --locked --extra test --extra oracle
-      - uses: actions/cache@v4
-        with:
-          # persistent JAX compilation cache (tests/conftest.py); keyed per lock file
-          path: .pytest_cache/jax
-          key: jax-cache-oracle-${{ hashFiles('uv.lock') }}-${{ github.sha }}
-          restore-keys: jax-cache-oracle-${{ hashFiles('uv.lock') }}-
-      - run: uv run --no-sync pytest -n auto -m oracle
+      # loadfile: a module's tests stay on one worker, so its kernels are traced and
+      # compiled once instead of once per worker
+      - run: uv run --no-sync pytest -n auto --dist loadfile
