@@ -2,8 +2,8 @@
 
 Available: ``translate`` and ``rotate`` with treams' elementwise signatures, and the
 matrix forms ``translate_matrix``/``rotate_matrix`` for static mode sets (the ``K``
-axis on ``k``, #44); ``periodic_to_pw`` and ``periodic_to_cw`` (#45). Planned:
-``translate_periodic`` (#45).
+axis on ``k``, #44); ``periodic_to_pw``, ``periodic_to_cw`` and ``translate_periodic``
+(#45).
 """
 
 import math
@@ -12,7 +12,7 @@ import numpy as np
 from jax import numpy as jnp
 from jax.typing import ArrayLike
 
-from treax import _config
+from treax import _config, lattice
 from treax import special as sp
 
 __all__ = [
@@ -22,6 +22,7 @@ __all__ = [
     "rotate_matrix",
     "translate",
     "translate_matrix",
+    "translate_periodic",
 ]
 
 
@@ -356,3 +357,121 @@ def periodic_to_cw(
     else:
         val = pref * jnp.where(pol == qol, tau, pi)
     return jnp.where(mu == m, val, 0j)
+
+
+def _lattice_coef(lo, mo, li, mi):
+    """Static coefficients of treams' ``_transl_A_lattice``/``_transl_B_lattice``.
+
+    Returns ``(ca, cb)``, each ``(n_out, n_in, Q)``: the translation coefficients
+    are ``sum_q c[i, j, q] dlm[q]`` over the lattice sums ``dlm`` in treams' mode order
+    ``q = p (p + 1) + m`` (``sw.pyx:363-421``).
+    """
+    pmax = int(lo.max() + li.max())
+    nq = (pmax + 1) ** 2
+    ca = np.zeros((lo.size, li.size, nq), complex)
+    cb = np.zeros((lo.size, li.size, nq), complex)
+    rows = []  # (kind, i, j, q, p, l, lam, m, mu, weight)
+    for i, (lam, mu) in enumerate(zip(lo.tolist(), mo.tolist(), strict=True)):
+        for j, (l, m) in enumerate(zip(li.tolist(), mi.tolist(), strict=True)):  # noqa: E741
+            norm = (2 * l + 1) * (2 * lam + 1) / (l * (l + 1) * lam * (lam + 1))
+            pref = (-1) ** m * math.sqrt(math.pi * norm) * 1j ** (lam - l)
+            for p in range(l + lam, max(abs(lam - l), abs(mu - m)) - 1, -2):
+                w = pref * 1j**p * math.sqrt(2 * p + 1)
+                w *= l * (l + 1) + lam * (lam + 1) - p * (p + 1)
+                rows.append((0, i, j, p * (p + 1) + m - mu, p, l, lam, m, mu, w, p))
+            for p in range(l + lam - 1, max(abs(lam - l) + 1, abs(mu - m)) - 1, -2):
+                w = pref * 1j**p * math.sqrt(2 * p + 1)
+                w *= math.sqrt(
+                    (l + lam + 1 + p)
+                    * (l + lam + 1 - p)
+                    * (p - lam + l)
+                    * (p + lam - l)
+                )
+                rows.append((1, i, j, p * (p + 1) + m - mu, p, l, lam, m, mu, w, p - 1))
+    if not rows:
+        return ca, cb
+    r = np.array(rows, dtype=object)
+    kind, ii, jj, qq = (r[:, c].astype(int) for c in range(4))
+    p, l, lam, m, mu = (r[:, c].astype(int) for c in range(4, 9))  # noqa: E741
+    w = r[:, 9].astype(complex)
+    p0 = r[:, 10].astype(int)
+    w3a = np.asarray(sp.wigner3j(l, lam, p, m, -mu, mu - m))
+    w3b = np.asarray(
+        sp.wigner3j(l, lam, p0, np.zeros_like(l), np.zeros_like(l), np.zeros_like(l))
+    )
+    vals = w * w3a * w3b
+    np.add.at(ca, (ii[kind == 0], jj[kind == 0], qq[kind == 0]), vals[kind == 0])
+    np.add.at(cb, (ii[kind == 1], jj[kind == 1], qq[kind == 1]), vals[kind == 1])
+    return ca, cb
+
+
+_LSUM_TABLE = {
+    1: "lsumsw1d_shift_table",
+    2: "lsumsw2d_shift_table",
+    3: "lsumsw3d_table",
+}
+
+
+def translate_periodic(
+    ks, kpar, a, rs, out, in_=None, rsin=None, poltype=None, eta=0
+) -> jnp.ndarray:
+    """Translation of spherical waves in a 1d, 2d or 3d periodic arrangement.
+
+    Port of ``treams.sw.translate_periodic`` (``sw.pyx:363-437, 577-657``): the
+    lattice sums ``lsumsw`` (``lsumsw1d_shift``, ``lsumsw2d_shift``, ``lsumsw3d`` by
+    the dimension of ``kpar``) up to ``l_out + l_in`` between the origins, combined
+    with the static Wigner 3j coefficients of treams' ``_transl_A_lattice`` /
+    ``_transl_B_lattice`` (helicity ``A + (2 pol - 1) B`` for equal polarizations,
+    parity ``A``/``B``).
+
+    Args:
+        ks: Wave number, or one per polarization ``(2,)`` (helicity basis).
+        kpar: Bloch wave number (1d) or vector ``(2,)``/``(3,)``.
+        a: Lattice constant or lattice vectors as rows.
+        rs: Origins ``(n_pos, 3)`` of the destination modes.
+        out: Static destination modes ``([pos,] l, m, pol)``.
+        in_: Static source modes (default ``out``).
+        rsin: Origins of the source modes (default ``rs``).
+        poltype: ``"helicity"`` or ``"parity"``; default ``treax._config.POLTYPE``.
+        eta: Ewald parameter (0: automatic).
+
+    Returns:
+        Complex ``(n_out, n_in)``.
+    """
+    helicity = _poltype(poltype) == "helicity"
+    in_ = out if in_ is None else in_
+    out = tuple(np.asarray(o) for o in out)
+    in_ = tuple(np.asarray(i) for i in in_)
+    for name, modes in (("output", out), ("input", in_)):
+        if len(modes) not in (3, 4):
+            raise ValueError(
+                f"invalid length of {name} modes {len(modes)}, must be 3 or 4"
+            )
+    if len(out) == 3:
+        out = (np.zeros_like(out[0], int), *out)
+    if len(in_) == 3:
+        in_ = (np.zeros_like(in_[0], int), *in_)
+    pos_o, lo, mo, po = (v.astype(int) for v in out)
+    pos_i, li, mi, pi = (v.astype(int) for v in in_)
+    rsin = rs if rsin is None else rsin
+    rs = jnp.atleast_2d(jnp.asarray(rs, float))
+    rsin = jnp.atleast_2d(jnp.asarray(rsin, float))
+    rsdiff = -rs[:, None, :] + rsin[None, :, :]  # (n_pos_out, n_pos_in, 3)
+    ks = jnp.reshape(jnp.asarray(ks), (-1,))
+    two = ks.shape[0] == 2 and not bool(np.all(np.asarray(ks)[0] == np.asarray(ks)[1]))
+    kpar = np.asarray(kpar, float)
+    dim = 1 if kpar.ndim == 0 else kpar.shape[-1]
+    pmax = int(lo.max() + li.max())
+    table = getattr(lattice, _LSUM_TABLE[dim])
+    kk = ks if two else ks[:1]
+    kpar_b = kpar if dim == 1 else kpar
+    dl = table(pmax, kk[:, None, None], kpar_b, a, rsdiff, eta)  # (nk, n, m, L, M)
+    q_l = np.concatenate([np.full(2 * p + 1, p) for p in range(pmax + 1)])
+    q_m = np.concatenate([np.arange(-p, p + 1) for p in range(pmax + 1)])
+    dl = dl[..., q_l, q_m + pmax]  # (nk, n, m, Q) in treams' mode order
+    ca, cb = _lattice_coef(lo, mo, li, mi)
+    kidx = po if two else np.zeros_like(po)
+    d = dl[kidx[:, None], pos_o[:, None], pos_i[None, :], :]  # (n_out, n_in, Q)
+    amat = jnp.einsum("ijq,ijq->ij", ca, d)
+    bmat = jnp.einsum("ijq,ijq->ij", cb, d)
+    return _combine(amat, bmat, po[:, None], pi[None, :], helicity)
