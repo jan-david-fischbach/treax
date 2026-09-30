@@ -662,6 +662,57 @@ def lattice_basic():
     return out
 
 
+LATTICE_REAL_LMAX = 4
+
+
+def lattice_real_inputs():
+    """Inputs of the real-space sum golden data (#39): (name, kpar, r) per variant."""
+    a3 = np.array([[1.0, 0.2, 0], [0.1, 1.3, 0], [0, 0.3, 0.9]])
+    a2 = a3[:2, :2]
+    k = np.array([0.3, 1.1, 2.5, 6.0, 2.5 + 0.2j])
+    cases = {
+        "sw3d": (a3, [((0.1, 0.2, 0.3), (0.2, 0.1, 0.35)), ((0, 0, 0), (0, 0, 0))]),
+        "sw2d": (a2, [((0.1, 0.2), (0.2, 0.1)), ((0, 0), (0, 0))]),
+        "cw2d": (a2, [((0.1, 0.2), (0.2, 0.1)), ((0, 0), (0, 0))]),
+        "sw2d_shift": (
+            a2,
+            [((0.1, 0.2), (0.2, 0.1, 0.3)), ((0.1, 0.2), (0.2, 0.1, 0))],
+        ),
+        "sw1d": (1.3, [(0.1, 0.2), (0.0, 0.0), (0.0, 0.65)]),
+        "cw1d": (1.3, [(0.1, 0.2), (0.0, 0.0), (0.0, 0.65)]),
+        "sw1d_shift": (1.3, [(0.1, (0.2, 0.1, 0.3)), (0.1, (0, 0, 0.3))]),
+        "cw1d_shift": (1.3, [(0.1, (0.2, 0.1)), (0.1, (0.2, 0))]),
+    }
+    return k, cases
+
+
+@generator
+def lattice_real():
+    """lattice/_esum.pyx realsum* (#39), all modes up to LATTICE_REAL_LMAX."""
+    la = treams.lattice
+    lmax = LATTICE_REAL_LMAX
+    k, cases = lattice_real_inputs()
+    ls = np.arange(lmax + 1)[:, None]
+    ms = np.arange(-lmax, lmax + 1)[None, :]
+    lc = np.arange(-lmax, lmax + 1)
+    out = {"k": k}
+    for name, (a, params) in cases.items():
+        fn = getattr(la, "realsum" + name)
+        for i, (kpar, r) in enumerate(params):
+            if name.startswith("cw"):
+                args = (lc,)
+            elif name == "sw1d":
+                args = (ls[:, 0],)
+            else:
+                args = (ls, ms)
+            with np.errstate(all="ignore"):
+                val = np.array([fn(*args, kk, kpar, a, r, 0) for kk in k])
+            if len(args) == 2:
+                val = np.where(np.abs(ms) <= ls, val, 0)
+            out[f"{name}_{i}"] = val
+    return out
+
+
 def _incgamma_points(rng, n, rmin, rmax):
     r = np.exp(rng.uniform(np.log(rmin), np.log(rmax), n))
     return r * np.exp(1j * rng.uniform(-np.pi, np.pi, n))

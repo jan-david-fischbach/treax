@@ -6,7 +6,8 @@ Planned public API (see docs/PORTING_MAP.md): ``lsumsw``, ``lsumcw`` dispatchers
 
 Available: lattice geometry helpers (``area``, ``volume``, ``reciprocal``, ``cube``,
 ``cubeedge``, ``diffr_orders_circle``, #37), the Ewald splitting parameter
-``ewald_eta`` and the zero-point terms ``zero2d``, ``zero3d`` (#38).
+``ewald_eta`` and the zero-point terms ``zero2d``, ``zero3d`` (#38), the real-space
+sums ``realsum*_table`` (#39).
 
 Design (ADR-005): the adaptive shell loops of treams are replaced by a static,
 host-precomputed point set with masking; all (l, m) and the leading ``K`` axis are
@@ -22,6 +23,16 @@ from ._geometry import (
     reciprocal,
     volume,
 )
+from ._real import (
+    realsumcw1d_shift_table,
+    realsumcw1d_table,
+    realsumcw2d_table,
+    realsumsw1d_shift_table,
+    realsumsw1d_table,
+    realsumsw2d_shift_table,
+    realsumsw2d_table,
+    realsumsw3d_table,
+)
 
 __all__ = [
     "area",
@@ -29,6 +40,14 @@ __all__ = [
     "cubeedge",
     "diffr_orders_circle",
     "ewald_eta",
+    "realsumcw1d_shift_table",
+    "realsumcw1d_table",
+    "realsumcw2d_table",
+    "realsumsw1d_shift_table",
+    "realsumsw1d_table",
+    "realsumsw2d_shift_table",
+    "realsumsw2d_table",
+    "realsumsw3d_table",
     "reciprocal",
     "volume",
     "zero2d",

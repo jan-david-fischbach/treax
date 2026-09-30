@@ -28,7 +28,7 @@ Update the status column in the PR that closes the issue.
 |---|---|---|---|
 | `lattice/_misc.pyx`, `lattice/__init__.py:129-222` | `lattice/_geometry.py` | [#37](https://github.com/jan-david-fischbach/treax/issues/37) [4.1] | ✅ (area, volume, reciprocal in JAX; cube, cubeedge, diffr_orders_circle on the host) |
 | `lattice/_esum.pyx:41-56, 135-176` (_check_eta, zero2d/3d) | `lattice/_ewald.py` | [#38](https://github.com/jan-david-fischbach/treax/issues/38) [4.2] | ✅ (`ewald_eta`, `zero2d`, `zero3d`) |
-| `lattice/_esum.pyx:385-900` realsum* | `lattice/_real.py` | [#39](https://github.com/jan-david-fischbach/treax/issues/39) [4.3] | ⬜ |
+| `lattice/_esum.pyx:385-900` realsum* | `lattice/_real.py` | [#39](https://github.com/jan-david-fischbach/treax/issues/39) [4.3] | ✅ (`realsum*_table`, all eight variants; pre-pass + shell-block scan of ADR-005) |
 | `lattice/_esum.pyx:59-380, 926-1468` recsum*, shift sums | `lattice/_reciprocal.py` | [#40](https://github.com/jan-david-fischbach/treax/issues/40) [4.4] | ⬜ |
 | `lattice/_gufuncs.pyx:1042-1845`, dispatchers | `lattice/__init__.py` | [#41](https://github.com/jan-david-fischbach/treax/issues/41) [4.5] | ⬜ |
 | `lattice/_dsum.pyx` | `lattice/_direct.py` | [#42](https://github.com/jan-david-fischbach/treax/issues/42) [4.6] | ⬜ |
