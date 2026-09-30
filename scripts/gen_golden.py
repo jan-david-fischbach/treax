@@ -777,6 +777,22 @@ def fresnel():
     return {"ks": ks, "kzs": kzs, "zs": zs, "fresnel": out}
 
 
+@generator
+def mie():
+    """coeffs.pyx mie (#48): multilayer chiral spheres, lossy, l = 1..8."""
+    rng = np.random.default_rng(48)
+    n, k = 3, 12
+    x = np.sort(rng.uniform(0.2, 5, (k, n)), axis=-1)
+    epsilon = rng.uniform(1, 6, (k, n + 1)) + 1j * rng.uniform(0, 0.5, (k, n + 1))
+    mu = rng.uniform(0.8, 2, (k, n + 1)) + 1j * rng.uniform(0, 0.1, (k, n + 1))
+    kappa = rng.uniform(-0.3, 0.3, (k, n + 1)) + 0j
+    epsilon[:, -1], mu[:, -1], kappa[:, -1] = 1, 1, 0
+    ls = np.arange(1, 9)
+    out = treams.coeffs.mie(ls[None, :], x[:, None, :], epsilon[:, None, :],
+                            mu[:, None, :], kappa[:, None, :])  # fmt: skip
+    return {"x": x, "epsilon": epsilon, "mu": mu, "kappa": kappa, "mie": out}
+
+
 def _incgamma_points(rng, n, rmin, rmax):
     r = np.exp(rng.uniform(np.log(rmin), np.log(rmax), n))
     return r * np.exp(1j * rng.uniform(-np.pi, np.pi, n))

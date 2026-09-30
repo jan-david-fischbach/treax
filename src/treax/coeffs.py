@@ -1,15 +1,167 @@
 """Scattering coefficients (port of treams/coeffs.pyx). Issues E5.5-E5.7.
 
-Planned: ``mie`` (multilayer sphere), ``mie_cyl`` (multilayer cylinder). Available:
-``fresnel`` (#50). Batched over the leading ``K`` axis; the per-layer transfer
-matrices are small dense blocks, so batching uses ``jnp.einsum``/``jnp.linalg.solve``
-over ``(K, ...)``.
+Planned: ``mie_cyl`` (multilayer cylinder). Available: ``mie``/``mie_table``
+(multilayer chiral sphere, #48) and ``fresnel`` (#50). Batched over the leading
+``K`` axis; the per-layer transfer matrices are small dense blocks, so batching uses
+batched matrix products over ``(K, ...)``.
 """
 
+import jax
 import jax.numpy as jnp
+import numpy as np
 from jax.typing import ArrayLike
 
-__all__ = ["fresnel"]
+from treax.special import (
+    spherical_hankel1_d_table,
+    spherical_hankel1_table,
+    spherical_jn_d_table,
+    spherical_jn_table,
+)
+
+__all__ = ["fresnel", "mie", "mie_table"]
+
+
+def _riccati(lmax, x):
+    """``j, h, psi = j' + j/x, chi = h' + h/x`` for all ``l <= lmax`` (last axis)."""
+    j = spherical_jn_table(lmax, x)
+    h = spherical_hankel1_table(lmax, x)
+    xs = x[..., None]
+    return (
+        j,
+        h,
+        spherical_jn_d_table(lmax, x) + j / xs,
+        spherical_hankel1_d_table(lmax, x) + h / xs,
+    )
+
+
+def _interface(lmax, xn, z, innermost):
+    """Transfer matrix ``(..., L, 4, ncol)`` of one interface (``coeffs.pyx:34-128``).
+
+    ``xn[..., i, p]``: size parameter times the wave number of helicity ``p`` in the
+    medium inside (``i = 0``) and outside (``i = 1``); ``z (..., 2)`` impedances.
+    Columns: the inner coefficients (regular, then outgoing; helicity 0, 1), rows the
+    outer ones. treams fills the transposed (column-major) array; entries are the same.
+    """
+    sb, sh, psi, chi = _riccati(lmax, xn)  # each (..., 2, 2, L)
+    zs = ((z[..., 1] + z[..., 0]) / (2j * z[..., 0]))[..., None]
+    zd = ((z[..., 1] - z[..., 0]) / (2j * z[..., 0]))[..., None]
+    ncol = 2 if innermost else 4
+    rows = []
+    for b in range(4):
+        ho = b % 2  # helicity of the outer coefficient
+        x2 = xn[..., 1, ho, None] ** 2
+        if b < 2:  # incident (regular) outer coefficients
+            p, q, sgn_same = chi[..., 1, ho, :], sh[..., 1, ho, :], -1
+        else:  # scattered (outgoing) outer coefficients
+            p, q, sgn_same = -psi[..., 1, ho, :], sb[..., 1, ho, :], 1
+        row = []
+        for a in range(ncol):
+            hi = a % 2
+            f, g = (sb, psi) if a < 2 else (sh, chi)
+            same = hi == ho
+            sgn = sgn_same if same else -sgn_same
+            val = p * f[..., 0, hi, :] + sgn * q * g[..., 0, hi, :]
+            row.append(val * (zs if same else zd) * x2)
+        rows.append(jnp.stack(row, -1))
+    return jnp.stack(rows, -2)  # (..., L, 4, ncol)
+
+
+def mie_table(
+    lmax: int, x: ArrayLike, epsilon: ArrayLike, mu: ArrayLike, kappa: ArrayLike
+) -> jnp.ndarray:
+    """Mie coefficients of a multilayer chiral sphere, all degrees ``l <= lmax``.
+
+    Port of ``treams.coeffs.mie`` (``coeffs.pyx:129-163``) in the helicity basis:
+    the transfer matrices of all interfaces, from the core outwards, are chained with
+    batched 2x2/4x4 products over the leading axes and ``l``.
+
+    Args:
+        lmax: Static maximal degree.
+        x: Size parameters ``k0 r`` of the layers, ascending, ``(..., n)``.
+        epsilon: Relative permittivities, inside to outside, ``(..., n + 1)``.
+        mu: Relative permeabilities ``(..., n + 1)``.
+        kappa: Chirality parameters ``(..., n + 1)``.
+
+    Returns:
+        Complex ``(..., lmax + 1, 2, 2)``: ``[l, scattered helicity, incident
+        helicity]`` (helicity index 0 negative, 1 positive), as treams.
+    """
+    x, epsilon, mu, kappa = (jnp.asarray(v) for v in (x, epsilon, mu, kappa))
+    dtype = jnp.result_type(x.dtype, epsilon.dtype, mu.dtype, kappa.dtype, complex)
+    n = x.shape[-1]
+    if epsilon.shape[-1] != n + 1 or mu.shape[-1] != n + 1 or kappa.shape[-1] != n + 1:
+        raise ValueError("epsilon, mu and kappa need one entry more than x")
+    batch = jnp.broadcast_shapes(
+        x.shape[:-1], epsilon.shape[:-1], mu.shape[:-1], kappa.shape[:-1]
+    )
+    x = jnp.broadcast_to(x, batch + (n,)).astype(dtype)
+    eps, mu, kap = (
+        jnp.broadcast_to(v, batch + (n + 1,)).astype(dtype)
+        for v in (epsilon, mu, kappa)
+    )
+    nr = jnp.sqrt(eps * mu)
+    z = jnp.sqrt(mu / eps)
+    m = None
+    for i in range(n):
+        xi = x[..., i]
+        k_in = jnp.stack([nr[..., i] - kap[..., i], nr[..., i] + kap[..., i]], -1)
+        k_out = jnp.stack(
+            [nr[..., i + 1] - kap[..., i + 1], nr[..., i + 1] + kap[..., i + 1]], -1
+        )
+        xn = xi[..., None, None] * jnp.stack([k_in, k_out], -2)  # (..., 2, 2)
+        zz = jnp.stack([z[..., i], z[..., i + 1]], -1)
+        t = _interface(lmax, xn, zz, innermost=(i == 0))
+        m = t if m is None else t @ m
+    a, b = m[..., :2, :], m[..., 2:, :]  # incident rows, scattered rows
+    # res = b a^-1  (treams' explicit 2x2 inverse)
+    det = a[..., 0, 0] * a[..., 1, 1] - a[..., 0, 1] * a[..., 1, 0]
+    inv = (
+        jnp.stack(
+            [
+                jnp.stack([a[..., 1, 1], -a[..., 0, 1]], -1),
+                jnp.stack([-a[..., 1, 0], a[..., 0, 0]], -1),
+            ],
+            -2,
+        )
+        / det[..., None, None]
+    )
+    return b @ inv
+
+
+def mie(
+    l: ArrayLike,  # noqa: E741
+    x: ArrayLike,
+    epsilon: ArrayLike,
+    mu: ArrayLike,
+    kappa: ArrayLike,
+) -> jnp.ndarray:
+    """treams-compatible ``mie(l, x, epsilon, mu, kappa)`` (gufunc ``(),(a),(b)...``).
+
+    Static integer degree(s) ``l`` broadcast with the leading axes of the other
+    arguments; evaluated through :func:`mie_table`.
+
+    Args:
+        l: Static integer degree(s) ``l >= 0``.
+        x: Size parameters ``(..., n)``.
+        epsilon: Relative permittivities ``(..., n + 1)``.
+        mu: Relative permeabilities ``(..., n + 1)``.
+        kappa: Chirality parameters ``(..., n + 1)``.
+
+    Returns:
+        Complex ``(..., 2, 2)``.
+    """
+    l = np.asarray(l)  # noqa: E741
+    if not np.all(l == np.round(l)) or np.any(l < 0):
+        raise ValueError("l must be a non-negative integer")
+    l = l.astype(np.int64)  # noqa: E741
+    tab = _mie_table_jit(int(np.max(l)) if l.size else 0, x, epsilon, mu, kappa)
+    shape = jnp.broadcast_shapes(l.shape, tab.shape[:-3])
+    tab = jnp.broadcast_to(tab, shape + tab.shape[-3:])
+    idx = jnp.asarray(np.broadcast_to(l, shape))[..., None, None, None]
+    return jnp.take_along_axis(tab, idx, axis=-3)[..., 0, :, :]
+
+
+_mie_table_jit = jax.jit(mie_table, static_argnums=0)
 
 
 def fresnel(ks: ArrayLike, kzs: ArrayLike, zs: ArrayLike) -> jnp.ndarray:
