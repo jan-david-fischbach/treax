@@ -105,8 +105,8 @@ tests that reuse compilations: batch several cases into one call instead of one 
 per case, and prefer one `check_transformations` battery per code path. Order-2
 gradients belong in `tests/unit/test_special_gradients.py`, not in every battery. Mark a
 test `@pytest.mark.slow` only if it cannot be made cheaper and cheaper tests cover the
-same code. Slow tests run on pushes to main and on PRs with the `run-slow` label
-(`.github/workflows/slow.yml`); add the label for larger changes to the code they cover.
+same code. CI does not run slow tests; run them locally (`uv run pytest --runslow -m
+slow tests/unit/test_<module>.py`) after larger changes to the code they cover.
 
 ## Multi-agent workflow
 
