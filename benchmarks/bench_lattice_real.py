@@ -1,4 +1,4 @@
-"""Benchmarks for the real-space Ewald sums (#39 [4.3]).
+"""Benchmarks for the real- and reciprocal-space Ewald sums (#39 [4.3], #40 [4.4]).
 
 One evaluation is one wave number with all modes up to ``lmax``. The treams baseline
 is its gufunc broadcast over the modes and wave numbers (automatic ``eta``, adaptive
@@ -41,6 +41,28 @@ def _treax2(lmax, n, ks, kpar, a, r):
     return lattice.realsumcw2d_table(lmax, ks, kpar, a, r, nshells=n)
 
 
+def _rec_args3(k, lmax):
+    from treax.lattice import _reciprocal
+
+    ks = np.linspace(0.5, 5, k)
+    kpar, r = np.array([0.1, 0.2, 0.3]), np.array([0.2, 0.1, 0.35])
+    eta = lattice.ewald_eta(0, ks, A3, 3)
+    return (lmax, _reciprocal._rec_nshells(3, lmax, ks, kpar, A3, eta), ks, kpar, A3, r)
+
+
+def _rec_treax3(lmax, n, ks, kpar, a, r):
+    return lattice.recsumsw3d_table(lmax, ks, kpar, a, r, nshells=n)
+
+
+def _rec_treams3(lmax, n, ks, kpar, a, r):
+    import treams.lattice as la
+
+    ls = np.arange(lmax + 1)[:, None]
+    ms = np.arange(-lmax, lmax + 1)[None, :]
+    ok = np.abs(ms) <= ls
+    return la.recsumsw3d(ls, np.where(ok, ms, 0), ks[:, None, None], kpar, a, r, 0)
+
+
 def _treams3(lmax, n, ks, kpar, a, r):
     import treams.lattice as la
 
@@ -73,6 +95,16 @@ CASES = [
         make_inputs=_args2,
         treax_fn=_treax2,
         treams_fn=_treams2,
+        grid=dict(k=[1, 64], lmax=[3, 8]),
+        quick_grid=dict(k=[1], lmax=[3]),
+        static_argnums=(0, 1),
+        evals=lambda k, lmax: k,
+    ),
+    Case(
+        name="lattice.recsumsw3d_table",
+        make_inputs=_rec_args3,
+        treax_fn=_rec_treax3,
+        treams_fn=_rec_treams3,
         grid=dict(k=[1, 64], lmax=[3, 8]),
         quick_grid=dict(k=[1], lmax=[3]),
         static_argnums=(0, 1),
