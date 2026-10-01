@@ -454,15 +454,42 @@ def _kambe_seeds(z, eta, x, m, nterms):
     # I_-3, I_-1: sum_mu (z^2 / 4)^mu / mu! Gamma(-mu (- 1), x) (_integrals.pyx:55-95)
     orders = np.arange(-nterms, 1)
     g = _gamma_continued(_incgamma_table(-nterms, 0, False, x), orders, m)
+    # x^(-a) Gamma(a, x): with (z^2 / 4)^mu the powers of z cancel
+    # (q / x = 1 / (2 eta^2)), so tiny z neither under- nor overflows (#109)
+    gs = _scaled_gamma(g, orders, False, x, m)
     mu = np.arange(nterms)
     q = z * z / 4
     lq = _clog(q)[..., None]
-    c = jnp.exp(mu * lq - jnp.asarray([math.lgamma(v + 1) for v in mu]))
-    c = jnp.where(q[..., None] == 0, jnp.asarray(mu == 0, c.dtype), c)
+    lx = _clog(x)[..., None]
+    lfac = jnp.asarray([math.lgamma(v + 1) for v in mu])
     # g[..., j] is order j - nterms: order -mu at index nterms - mu
-    i_m1 = 0.5 * jnp.sum(c * g[..., nterms - mu], axis=-1)
-    i_m3 = q * jnp.sum(c * g[..., nterms - 1 - mu], axis=-1)
+    c1 = jnp.exp(mu * lq - lfac - mu * lx)  # order a = -mu
+    c3 = jnp.exp(mu * lq - lfac - (mu + 1) * lx)  # order a = -mu - 1
+    i_m1 = 0.5 * jnp.sum(c1 * gs[..., nterms - mu], axis=-1)
+    i_m3 = q * jnp.sum(c3 * gs[..., nterms - 1 - mu], axis=-1)
     return i_m3, i_m2, i_m1, i_0
+
+
+def _scaled_gamma(g, orders, half, x, m):
+    """``x^(-a) Gamma_m(a, x)`` (principal ``x^(-a)``) of continued values ``g``.
+
+    For ``|x| < 1`` the products overflow/underflow at very negative orders, so the
+    scaled values come from the downward recursion
+    ``G(a) = (x G(a + 1) - s e^(-x)) / a`` (``s = (-1)^m`` for half-integer orders, 1
+    otherwise, the continued ``x^a``), which is stable there, seeded at the top order.
+    """
+    lx = _clog(x)[..., None]
+    small = jnp.abs(x) < 1
+    g_safe = jnp.where(small[..., None], 1.0, g)  # double where: no inf in the branch
+    direct = jnp.exp(-jnp.asarray(orders) * lx) * g_safe
+    seed = jnp.exp(-orders[-1] * lx[..., 0]) * g[..., -1]
+    sign = (1.0 - 2.0 * jnp.mod(m, 2)) if half else jnp.ones_like(m)
+    ex = jnp.exp(-x)
+    vals = [seed]
+    for a in orders[-2::-1]:
+        vals.append((x * vals[-1] - sign * ex) / a)
+    rec = jnp.stack(vals[::-1], axis=-1)
+    return jnp.where(small[..., None], rec, direct)
 
 
 def _kambe_series_neg(nmin, z, eta, x, m, nterms):
@@ -485,17 +512,21 @@ def _kambe_series_neg(nmin, z, eta, x, m, nterms):
         a = (nn[:, None] + 1) / 2 - mu[None, :]
         base = np.floor(a).astype(int)
         lo, hi = int(base.min()), int(base.max())
+        orders = np.arange(lo, hi + 1) + (0.5 if half else 0.0)
         g = _incgamma_table(lo, hi, half, x)
-        g = _gamma_continued(g, np.arange(lo, hi + 1) + (0.5 if half else 0.0), m)
-        gg = g[..., base - lo]  # (..., n, mu)
+        g = _gamma_continued(g, orders, m)
+        gs = _scaled_gamma(g, orders, half, x, m)  # x^(-a) Gamma(a, x), finite
+        gg = gs[..., base - lo]  # (..., n, mu)
         lcoef = (
             a * math.log(2)
             - mu * math.log(2)
             - np.array([math.lgamma(v + 1) for v in mu])
         )
-        # 2^a z^(-2a) with the integer power z^(2 mu - n - 1)
+        # 2^a z^(-2a) x^a with the integer power z^(2 mu - n - 1): the powers of z
+        # cancel (x ~ z^2), so tiny z neither under- nor overflows (#109)
         p = (2 * mu[None, :] - nn[:, None] - 1).astype(float)
-        term = jnp.exp(jnp.asarray(lcoef) + p * lz) * gg
+        lx = _clog(x)[..., None, None]
+        term = jnp.exp(jnp.asarray(lcoef) + p * lz + a * lx) * gg
         out.append((nn, 0.5 * jnp.sum(term, axis=-1)))
     vals = [None] * ns.size
     for item in out:
