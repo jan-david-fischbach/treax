@@ -276,3 +276,34 @@ class TestTransformations:
         assert isclose(float(g), float(ref), rel_tol=1e-12)
         ge = jax.grad(lambda e: special.intkambe(-3, 1.3, e))(0.7)
         assert np.isfinite(float(ge))
+
+
+# ------------------------------------- tiny z with imaginary eta (lattice sums, #109)
+
+
+def _kambe_ray_mp(n, z, eta):
+    """I_n by quadrature along t = eta + u e^(-i arg z), with wide cuts for tiny z."""
+    z, eta = mpmath.mpc(z), mpmath.mpc(eta)
+    d = mpmath.exp(-1j * mpmath.arg(z))
+
+    def f(u):
+        t = eta + u * d
+        return t**n * mpmath.exp(-z * z * t * t / 2 + 1 / (2 * t * t)) * d
+
+    with mpmath.workdps(30):
+        cuts = [0, 1, 4, 16, 100, 1e3, 1e4, 1e5, 1e6, 1e8, mpmath.inf]
+        return complex(mpmath.quad(f, cuts))
+
+
+@pytest.mark.parametrize(
+    "z,eta",
+    [(1e-5, -5.8j), (1e-7, -0.5j), (3e-4 + 1e-4j, -9j), (1e-3, -2j)],
+)
+def test_tiny_z_imaginary_eta(z, eta):
+    # (z^2 / 4)^mu underflowed while Gamma(-mu, x) overflowed: NaN for I_-1, I_-3,
+    # I_1 and wrong n <= -4 (treams: NaN or rel. error up to 1e11). Measured <= 6.4e-13.
+    ns = np.arange(-12, 3)
+    ref = np.array([_kambe_ray_mp(int(n), z, eta) for n in ns])
+    out = np.asarray(special.intkambe_table(-12, 2, complex(z), complex(eta)))
+    assert np.all(np.isfinite(out))
+    assert rel_err(out, ref).max() < 5e-12
