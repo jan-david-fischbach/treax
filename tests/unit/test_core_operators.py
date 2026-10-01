@@ -306,6 +306,126 @@ class TestExpand:
         assert np.all(np.isfinite(g)) and np.any(g != 0)
 
 
+class TestExpandLattice:
+    def _check(self, x, ref, **ann):
+        assert close(x.data, ref)
+        for name, val in ann.items():
+            got = getattr(x, name)
+            if name == "kpar":
+                assert got == treax.WaveVector(val), (got, val)
+            else:
+                assert got == val, (name, got, val)
+
+    def test_sw_1d(self):
+        b = treax.SphericalWaveBasis([[1, -1, 0], [1, 1, 0]])
+        lattice = treax.Lattice(1)
+        x = treax.expandlattice(lattice, 0, basis=b, k0=3, where=[[1, 0], [0, 0]])
+        y = sw.translate_periodic(3, 0, lattice[...], [0, 0, 0], [[1], [-1], [0]])
+        self._check(
+            x, [[[y[0, 0], 0], [0, 0]]], basis=b, poltype="helicity",
+            material=treax.Material(), modetype=("regular", "singular"),
+            kpar=(np.nan, np.nan, 0), lattice=lattice,
+        )  # fmt: skip
+
+    def test_sw_2d(self):
+        b = treax.SphericalWaveBasis([[1, -1, 0], [1, 1, 0]])
+        lattice = treax.Lattice([[1, 0], [0, 1]])
+        x = treax.expandlattice(lattice, [0, 0], basis=b, k0=3, where=[[1, 0], [0, 0]])
+        y = sw.translate_periodic(3, [0, 0], lattice[...], [0, 0, 0], [[1], [-1], [0]])
+        self._check(
+            x, [[[y[0, 0], 0], [0, 0]]], modetype=("regular", "singular"),
+            kpar=(0, 0, np.nan), lattice=lattice,
+        )  # fmt: skip
+
+    def test_sw_3d(self):
+        b = treax.SphericalWaveBasis([[1, -1, 0], [1, 1, 0]])
+        lattice = treax.Lattice(np.eye(3))
+        x = treax.expandlattice(
+            lattice, [0, 0, 0], basis=b, k0=3, where=[[1, 0], [0, 0]]
+        )
+        y = sw.translate_periodic(
+            3, [0, 0, 0], lattice[...], [0, 0, 0], [[1], [-1], [0]]
+        )
+        self._check(x, [[[y[0, 0], 0], [0, 0]]], kpar=(0, 0, 0), lattice=lattice)
+
+    def test_cw_sw(self):
+        a = treax.CylindricalWaveBasis([[0.3, 2, 0]])
+        b = treax.SphericalWaveBasis([[1, -1, 0], [1, 1, 0]])
+        x = treax.expandlattice(
+            2, basis=(a, b), k0=3, material=(1, 4, 0), where=[True, False]
+        )
+        y = sw.periodic_to_cw(2, 0, 0, 1, -1, 0, 6, 2)
+        self._check(
+            x, [[[y, 0]]], poltype="helicity", material=treax.Material(1, 4, 0),
+            modetype="singular", lattice=treax.Lattice(2), kpar=(np.nan, np.nan, 0.3),
+        )  # fmt: skip
+
+    def test_pw_sw(self):
+        a = treax.PlaneWaveBasisByUnitVector([[3, 0, 4, 0]])
+        b = treax.SphericalWaveBasis([[1, -1, 0], [1, 1, 0]])
+        lattice = treax.Lattice([[2, 0], [0, 2]])
+        x = treax.expandlattice(
+            lattice, [3, 0], basis=(a, b), k0=2.5, material=(1, 4, 0),
+            where=[True, False],
+        )  # fmt: skip
+        y = sw.periodic_to_pw(3, 0, 4, 0, 1, -1, 0, 4)
+        self._check(
+            x, [[[y, 0]]], kpar=(3, 0, np.nan), lattice=lattice,
+            modetypes=(None, "singular"), poltype="helicity",
+        )  # fmt: skip
+
+    def test_cw_1d(self):
+        b = treax.CylindricalWaveBasis([[0.1, -1, 0], [0.1, 1, 0]])
+        lattice = treax.Lattice(1, "x")
+        x = treax.expandlattice(lattice, 0, basis=b, k0=3, where=[[1, 0], [0, 0]])
+        y = cw.translate_periodic(3, 0, lattice[...], [0, 0, 0], [[0.1], [-1], [0]])
+        self._check(
+            x, [[[y[0, 0], 0], [0, 0]]], modetype=("regular", "singular"),
+            kpar=(0, np.nan, 0.1), lattice=lattice,
+        )  # fmt: skip
+
+    def test_cw_2d(self):
+        b = treax.CylindricalWaveBasis([[0.1, -1, 0], [0.1, 1, 0]])
+        lattice = treax.Lattice([[1, 0], [0, 1]])
+        x = treax.expandlattice(lattice, [0, 0], basis=b, k0=3, where=[[1, 0], [0, 0]])
+        y = cw.translate_periodic(
+            3, [0, 0], lattice[...], [0, 0, 0], [[0.1], [-1], [0]]
+        )
+        self._check(x, [[[y[0, 0], 0], [0, 0]]], kpar=(0, 0, 0.1), lattice=lattice)
+
+    def test_pw_cw(self):
+        a = treax.PlaneWaveBasisByUnitVector([[3, 0, 4, 0]])
+        b = treax.CylindricalWaveBasis([[4, -1, 0], [4, 1, 0]])
+        lattice = treax.Lattice(2, "x")
+        x = treax.expandlattice(
+            lattice, 3, basis=(a, b), k0=2.5, material=(1, 4, 0), where=[True, False]
+        )
+        y = cw.periodic_to_pw(3, 0, 4, 0, 4, -1, 0, 2)
+        self._check(
+            x, [[[y, 0]]], modetypes=(None, "singular"), lattice=lattice,
+            kpar=(3, np.nan, np.nan),
+        )  # fmt: skip
+
+    def test_k_axis(self):
+        b = treax.SphericalWaveBasis.default(1)
+        lattice = treax.Lattice([[1.0, 0], [0.2, 1.1]])
+        k0 = jnp.array([2.0, 3.0])
+        x = treax.expandlattice(lattice, [0.1, 0.2], basis=b, k0=k0, material=2.0)
+        assert x.data.shape == (2, 6, 6)
+        y = treax.expandlattice(lattice, [0.1, 0.2], basis=b, k0=3.0, material=2.0)
+        assert close(x.data[1], y.data[0], 1e-13)
+
+    def test_attribute(self):
+        b = treax.SphericalWaveBasis.default(1)
+        t = treax.PhysicsArray(
+            jnp.eye(6)[None] * 0.1, k0=2.0, basis=b, modetype=("singular", "regular"),
+            lattice=treax.Lattice.square(1.0), kpar=[0.1, 0.2],
+        )  # fmt: skip
+        x = treax.ExpandLattice() @ t
+        ref = treax.expandlattice(basis=(b, b), k0=2.0, lattice=t.lattice, kpar=t.kpar)
+        assert close(x.data, (ref @ t).data, 1e-13)
+
+
 class TestJax:
     def test_k_axis_and_grad(self):
         b = treax.SphericalWaveBasis.default(2)
@@ -338,6 +458,7 @@ class TestJax:
 
 @pytest.mark.oracle
 @pytest.mark.filterwarnings("ignore:'where' used without 'out'")
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
 class TestOracle:
     def test_sw_cw(self):
         treams = pytest.importorskip("treams")
@@ -426,3 +547,28 @@ class TestOracle:
                 np.asarray(treams.expand((r_to, r_in), k0=1.3, material=2.25)),
                 rtol=1e-11, atol=1e-13,
             )  # fmt: skip
+
+    def test_expandlattice(self):
+        treams = pytest.importorskip("treams")
+        pos = [[0, 0, 0], [0.3, 0.2, -0.1]]
+        mat = (2.25 + 0.1j, 1.1, 0.05)
+        ours = treax.SphericalWaveBasis.default(1, 2, pos)
+        ref = treams.SphericalWaveBasis.default(1, 2, pos)
+        for lat, kpar in ((1.2, 0.3), ([[1.1, 0], [0.3, 1.2]], [0.1, -0.2])):
+            np.testing.assert_allclose(
+                treax.expandlattice(lat, kpar, basis=ours, k0=1.3, material=mat)
+                .data[0],
+                np.asarray(
+                    treams.expandlattice(lat, kpar, basis=ref, k0=1.3, material=mat)
+                ),
+                rtol=1e-7, atol=1e-9,
+            )  # fmt: skip
+        ours_c = treax.CylindricalWaveBasis.default([0.1], 2, 2, pos)
+        ref_c = treams.CylindricalWaveBasis.default([0.1], 2, 2, pos)
+        args = (1.2, 0.3)
+        kw = {"k0": 1.3, "material": 2.25}
+        np.testing.assert_allclose(
+            treax.expandlattice(*args, basis=ours_c, **kw).data[0],
+            np.asarray(treams.expandlattice(*args, basis=ref_c, **kw)),
+            rtol=1e-7, atol=1e-9,
+        )  # fmt: skip

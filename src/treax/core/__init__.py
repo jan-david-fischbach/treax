@@ -19,6 +19,7 @@ from treax.core._material import Material
 from treax.core._operators import (
     ChangePoltype,
     Expand,
+    ExpandLattice,
     Operator,
     OperatorAttribute,
     Permute,
@@ -26,6 +27,7 @@ from treax.core._operators import (
     Translate,
     changepoltype,
     expand,
+    expandlattice,
     permute,
     rotate,
     translate,
@@ -35,6 +37,7 @@ from treax.core._physicsarray import PhysicsArray, solve
 __all__ = [
     "ChangePoltype",
     "Expand",
+    "ExpandLattice",
     "Operator",
     "OperatorAttribute",
     "Permute",
@@ -43,6 +46,7 @@ __all__ = [
     "Translate",
     "changepoltype",
     "expand",
+    "expandlattice",
     "permute",
     "rotate",
     "solve",
