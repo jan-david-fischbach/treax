@@ -10,6 +10,17 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 authors = [{ name = "treax contributors" }]
+keywords = ["T-matrix", "electromagnetic scattering", "Mie", "lattice sums", "JAX", "GPU", "autodiff", "treams"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
     "jax>=0.10",
     "numpy>=1.26",
@@ -23,7 +34,8 @@ test = [
     "chex>=0.1.90",
     "mpmath>=1.3",
     "hypothesis>=6",
-    "scipy>=1.14",
+    # reference values in the tests; SciPy 1.17+ changed/removed lpmv, sph_harm, clpmn
+    "scipy>=1.14,<1.17",
 ]
 # treams is the reference oracle. Only needed to (re)generate golden data or run
 # `-m oracle` tests; CI runs from the golden files in tests/golden/.
@@ -34,12 +46,34 @@ cuda = ["jax[cuda12]>=0.10"]
 docs = ["mkdocs-material>=9", "mkdocstrings[python]>=0.25"]
 dev = ["treax[test,oracle,bench,io]", "ruff>=0.6", "pre-commit"]
 
+[project.urls]
+Homepage = "https://github.com/jan-david-fischbach/treax"
+Repository = "https://github.com/jan-david-fischbach/treax"
+Issues = "https://github.com/jan-david-fischbach/treax/issues"
+Changelog = "https://github.com/jan-david-fischbach/treax/blob/main/CHANGELOG.md"
+
 [tool.hatch.version]
 source = "vcs"
 fallback-version = "0.0.0"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/treax"]
+
+# The sdist ships the sources, tests (with golden data), docs and examples; local
+# tooling directories, benchmark results and CI files stay out.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/treax",
+    "/tests",
+    "/docs",
+    "/examples",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+    "/pyproject.toml",
+    "/mkdocs.yml",
+]
+exclude = ["**/__pycache__"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

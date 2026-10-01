@@ -7,7 +7,14 @@ Importing treax enables 64-bit precision in JAX (``jax_enable_x64``), because al
 kernels are validated against treams in float64/complex128 (see ADR-004).
 """
 
+from importlib.metadata import PackageNotFoundError, version
+
 import jax
+
+try:
+    __version__ = version("treax")
+except PackageNotFoundError:  # pragma: no cover - running from a source tree
+    __version__ = "0.0.0"
 
 jax.config.update("jax_enable_x64", True)
 
@@ -20,4 +27,4 @@ from treax._batch import map_k  # noqa: E402
 
 globals().update({name: getattr(core, name) for name in core.__all__})
 
-__all__ = [*core.__all__, "core", "map_k", "misc", "special"]
+__all__ = [*core.__all__, "__version__", "core", "map_k", "misc", "special"]
