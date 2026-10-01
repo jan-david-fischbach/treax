@@ -1,0 +1,52 @@
+name: Release
+# Runs only when the maintainer pushes a version tag (see RELEASING.md). The upload
+# job needs the `pypi` environment (approval) and PyPI trusted publishing.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  UV_CACHE_DIR: ${{ github.workspace }}/../uv-cache
+
+jobs:
+  build:
+    runs-on: [self-hosted, treax]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # hatch-vcs needs the tag history
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Check metadata
+        run: uvx twine check dist/*
+      - name: Test the built wheel
+        env:
+          JAX_PLATFORMS: cpu
+        run: |
+          uv venv "${{ runner.temp }}/wheel-env"
+          uv pip install --python "${{ runner.temp }}/wheel-env" "$(ls dist/*.whl)[test,io]"
+          cd "${{ runner.temp }}" && "${{ runner.temp }}/wheel-env/bin/python" -m pytest -q -n 8 --dist loadfile -p no:cacheprovider "${{ github.workspace }}/tests/unit" -m "not oracle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: [self-hosted, treax]
+    environment: pypi
+    permissions:
+      id-token: write  # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Upload to PyPI
+        run: uv publish --trusted-publishing always dist/*

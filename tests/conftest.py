@@ -1,10 +1,16 @@
 import importlib.util
 import os
+import pathlib
 
-import pytest
-from hypothesis import HealthCheck, settings
+# golden data of this checkout, also when testing an installed wheel (set before treax)
+os.environ.setdefault(
+    "TREAX_GOLDEN_DIR", str(pathlib.Path(__file__).resolve().parent / "golden")
+)
 
-import treax  # noqa: F401  (enables x64 before any test runs)
+import pytest  # noqa: E402
+from hypothesis import HealthCheck, settings  # noqa: E402
+
+import treax  # noqa: F401, E402  (enables x64 before any test runs)
 
 # Hypothesis profiles. JIT compilation makes the first example slow, so there is no
 # deadline. Select with HYPOTHESIS_PROFILE=thorough for a longer local search.

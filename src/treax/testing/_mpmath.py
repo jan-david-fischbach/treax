@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from treax.testing import GOLDEN_DIR
+from treax.testing import golden_dir
 
 MP_DPS_DEFAULT = 30
 
@@ -114,7 +114,7 @@ def mp_reference(
         name: Cache name. Defaults to ``fn_mp.__name__`` for mpmath functions and
             ``fn_mp.__qualname__`` otherwise; required for lambdas.
         cache: Read and write the ``.npz`` cache.
-        cache_dir: Cache directory (default ``treax.testing.GOLDEN_DIR``).
+        cache_dir: Cache directory (default ``treax.testing.golden_dir()``).
 
     Returns:
         ``complex128`` array of shape ``broadcast(*arrays).shape (+ (n,) for tuples)``.
@@ -125,7 +125,7 @@ def mp_reference(
 
     safe = _mp_name(fn_mp, name)
     key = mp_cache_key(safe, arrays, dps)
-    cdir = Path(cache_dir) if cache_dir is not None else GOLDEN_DIR
+    cdir = Path(cache_dir) if cache_dir is not None else golden_dir()
     path = cdir / f"mp_{safe}_{key}.npz"
     if path.exists():
         with np.load(path) as data:

@@ -29,6 +29,7 @@ Further helpers (see CONTRIBUTING.md, "Writing a kernel test"):
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import NamedTuple
 
@@ -92,7 +93,19 @@ def tol(module: str) -> dict[str, float]:
     raise KeyError(f"no tolerance defined for module {module!r}")
 
 
-GOLDEN_DIR = Path(__file__).resolve().parents[3] / "tests" / "golden"
+def golden_dir() -> Path:
+    """Directory of the golden data.
+
+    ``$TREAX_GOLDEN_DIR`` if set, else ``tests/golden`` of the source tree. The test
+    suite's conftest sets the variable, so the tests also run against a wheel.
+    """
+    env = os.environ.get("TREAX_GOLDEN_DIR")
+    return (
+        Path(env) if env else Path(__file__).resolve().parents[3] / "tests" / "golden"
+    )
+
+
+GOLDEN_DIR = golden_dir()
 #: Golden-data size policy: every file in ``tests/golden`` must stay below 1 MB
 #: (enforced by ``tests/unit/test_golden_policy.py`` and ``scripts/gen_golden.py``).
 MAX_GOLDEN_BYTES = 1_000_000
@@ -118,7 +131,7 @@ def load_golden(name: str) -> dict[str, np.ndarray]:
     Golden files are produced by ``scripts/gen_golden.py`` (requires the ``oracle``
     extra) so CI does not need treams installed.
     """
-    with np.load(GOLDEN_DIR / f"{name}.npz") as data:
+    with np.load(golden_dir() / f"{name}.npz") as data:
         return dict(data)
 
 

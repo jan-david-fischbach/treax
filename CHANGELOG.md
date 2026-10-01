@@ -1,0 +1,24 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First release: treams ported to JAX.
+
+- **Layer 0/1** (`treax.special`): special functions (Bessel/Hankel, Legendre, spherical
+  harmonics, Wigner 3j/d, incomplete gamma, Faddeeva/erfc, Kambe integrals), vector
+  spherical/cylindrical/plane waves and translation coefficients, as order tables with
+  custom JVPs.
+- **Lattice sums** (`treax.lattice`): Ewald sums for 1d/2d/3d lattices of spherical and
+  cylindrical waves (shifted variants), direct sums, geometry; host-side truncation
+  (ADR-005), batched over wave numbers and tangential wave vectors.
+- **Kernels** (`treax.sw`, `cw`, `pw`, `coeffs`): translation, rotation, expansion and
+  periodic kernels, Mie coefficients of (multilayer, chiral) spheres and cylinders,
+  Fresnel coefficients.
+- **High-level API** (`treax`): `Material`, `Lattice`, `WaveVector`, the wave bases,
+  `PhysicsArray`, operators (rotate, translate, changepoltype, permute, expand,
+  expandlattice, fields), `TMatrix`, `TMatrixC`, `SMatrix`/`SMatrices`, illuminations,
+  `treax.io` (tmat.h5), `treax.map_k` (chunking over wave numbers).
+- Everything takes the vacuum wave number as a leading batch axis `K`, works under
+  `jax.jit` and `jax.grad`, and runs on CPU and GPU.
+- Validation against treams (oracle tests, golden data, treams' unit and integration
+  tests, the 14 treams examples); deviations in `docs/treams_discrepancies.md`.
