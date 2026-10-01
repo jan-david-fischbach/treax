@@ -2,8 +2,8 @@
 
 All objects are ``equinox.Module`` PyTrees: mode indices and alignments are static,
 ``k0`` (shape ``(K,)``), positions, lattice vectors and material parameters are
-dynamic (ADR-003). Planned next: field operators, ``expand``/``expandlattice``,
-``TMatrix``, ``TMatrixC``, ``SMatrix``, ``SMatrices``.
+dynamic (ADR-003). Planned next: field operators, ``TMatrixC``, ``SMatrix``,
+``SMatrices``.
 """
 
 from treax.core._bases import (
@@ -33,6 +33,13 @@ from treax.core._operators import (
     translate,
 )
 from treax.core._physicsarray import PhysicsArray, solve
+from treax.core._tmatrix import (
+    TMatrix,
+    cylindrical_wave,
+    plane_wave,
+    plane_wave_angle,
+    spherical_wave,
+)
 
 __all__ = [
     "ChangePoltype",
@@ -45,11 +52,15 @@ __all__ = [
     "Rotate",
     "Translate",
     "changepoltype",
+    "cylindrical_wave",
     "expand",
     "expandlattice",
     "permute",
+    "plane_wave",
+    "plane_wave_angle",
     "rotate",
     "solve",
+    "spherical_wave",
     "translate",
     "BasisSet",
     "CylindricalWaveBasis",
@@ -59,5 +70,6 @@ __all__ = [
     "PlaneWaveBasisByComp",
     "PlaneWaveBasisByUnitVector",
     "SphericalWaveBasis",
+    "TMatrix",
     "WaveVector",
 ]

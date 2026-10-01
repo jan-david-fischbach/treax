@@ -2,7 +2,9 @@
 
 This module fixed the *design* of the high-level data structures. The bases now live
 in ``core/_bases.py`` (#53) and ``PhysicsArray`` in ``core/_physicsarray.py`` (#54);
-they are re-exported here. The toy ``TMatrix`` remains until #57 (``core/_tmatrix.py``).
+they are re-exported here. The toy ``TMatrix`` below is kept for the E1.2 spike
+(``benchmarks/spikes/e1_2_pytrees``); the port is ``treax.TMatrix``
+(``core/_tmatrix.py``, #57).
 
 Design (see ``docs/adr/003-pytrees.md``):
 
