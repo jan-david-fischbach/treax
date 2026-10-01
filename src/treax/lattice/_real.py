@@ -21,6 +21,7 @@ as treams. Points that coincide with the evaluation point (``R = r``, e.g. the o
 for ``r = 0``) are left out, as treams does for ``r = 0``.
 """
 
+import contextvars
 import functools
 import math
 
@@ -192,13 +193,29 @@ def _lattice(a, dim):
     return a
 
 
-def _nshells(nshells, dim, *args, order0):
-    if nshells is None:
-        return _real_nshells(dim, *args, order0=order0)
+#: set by :func:`treax.lattice.estimate_nshells`: the shell counts are recorded and the
+#: sums are not evaluated
+_RECORD = contextvars.ContextVar("treax_lattice_record", default=None)
+
+
+def _record(part, n):
+    rec = _RECORD.get()
+    if rec is not None:
+        rec[part] = max(rec.get(part, 0), n)
+    return n
+
+
+def _check_nshells(nshells):
     nshells = int(nshells)
     if nshells < 0:
         raise ValueError(f"nshells must be >= 0, got {nshells}")
     return nshells
+
+
+def _nshells(nshells, dim, *args, order0):
+    if nshells is None:
+        return _record("real", _real_nshells(dim, *args, order0=order0))
+    return _record("real", _check_nshells(nshells))
 
 
 def _radial(x, eta, lmax, cyl):
@@ -216,8 +233,15 @@ def _sph_terms(coord, valid, k, eta, lmax):
     """``x^l I_{2l}(x) Y_lm(theta, phi)`` for cartesian ``coord (..., P, 3)``."""
     cs = _safe(valid[..., None], coord)
     rho = jnp.sqrt(jnp.sum(cs * cs, axis=-1))
-    theta = jnp.arccos(jnp.clip(cs[..., 2] / rho, -1, 1))
-    phi = jnp.arctan2(cs[..., 1], cs[..., 0])
+    # theta = arctan2(rho_xy, z), phi = 0 on the z axis: finite gradients there (the
+    # lattice moves along the axis), unlike arccos(z / rho) and arctan2(0, 0) (#131)
+    rxy2 = cs[..., 0] ** 2 + cs[..., 1] ** 2
+    axis = rxy2 == 0
+    rxy = jnp.where(axis, 0.0, jnp.sqrt(jnp.where(axis, 1.0, rxy2)))
+    theta = jnp.arctan2(rxy, cs[..., 2])
+    phi = jnp.where(
+        axis, 0.0, jnp.arctan2(cs[..., 1], jnp.where(axis, 1.0, cs[..., 0]))
+    )
     x = k[..., None] * rho
     rad = _radial(x, eta[..., None], lmax, cyl=False)  # (..., P, L)
     return rad[..., None] * sph_harm_table(lmax, phi, theta)  # (..., P, L, M)
@@ -286,9 +310,21 @@ def _core(fn):
 
 
 @functools.partial(jax.jit, static_argnums=(0, 1, 2))
-def _run(name, lmax, n, k, eta, kpar, a, r):
-    """The sums after the host pre-pass, jitted per (variant, lmax, shell count)."""
+def _run_jit(name, lmax, n, k, eta, kpar, a, r):
     return _CORES[name](lmax, n, k, eta, kpar, a, r)
+
+
+def _run(name, lmax, n, k, eta, kpar, a, r):
+    """The sums after the host pre-pass, jitted per (variant, lmax, shell count).
+
+    While :func:`treax.lattice.estimate_nshells` records, zeros of the result's shape.
+    """
+    if _RECORD.get() is not None:
+        out = jax.eval_shape(
+            functools.partial(_run_jit, name, lmax, n), k, eta, kpar, a, r
+        )
+        return jnp.zeros(out.shape, out.dtype)
+    return _run_jit(name, lmax, n, k, eta, kpar, a, r)
 
 
 @_core

@@ -34,7 +34,7 @@ class Lattice(eqx.Module):
     along z and 2d lattices in the x-y-plane. Each row of a 2d or 3d definition is a
     lattice vector, each column an axis of ``alignment``. Diagonal lattices can be
     given by their diagonal. Passing another ``Lattice`` extracts the sublattice with
-    the given alignment (needs concrete values).
+    the given alignment (needs concrete values unless the alignment is unchanged).
 
     Attributes:
         lattice: Pitch ``()`` or lattice vectors ``(d, d)`` (dynamic).
@@ -160,6 +160,8 @@ class Lattice(eqx.Module):
         idx = [self.alignment.find(c) for c in key]
         if -1 in idx or key not in _NEXT:
             raise ValueError(f"sublattice with key '{key}' not available")
+        if key == self.alignment:  # the whole lattice: also for traced vectors
+            return Lattice(self.lattice, key)
         idx_opp = [i for i in range(self.dim) if i not in idx]
         arr = concrete(self.lattice, "Lattice sublattice")
         mask = np.any(arr[:, idx] != 0, axis=-1)

@@ -386,8 +386,10 @@ def _lattice_coef_table(lmax_o, lmax_i):
         return np.array(lm).T
 
     (lo, mo), (li, mi) = modes(lmax_o), modes(lmax_i)
-    ca, cb = _lattice_coef_modes(np.maximum(lo, 1), mo * (lo > 0), np.maximum(li, 1),
-                                 mi * (li > 0))  # fmt: skip
+    with jax.ensure_compile_time_eval():  # host values, also when called under jit
+        ca, cb = _lattice_coef_modes(
+            np.maximum(lo, 1), mo * (lo > 0), np.maximum(li, 1), mi * (li > 0)
+        )
     for c in (ca, cb):  # l = 0 has no vector waves
         c[lo == 0] = 0
         c[:, li == 0] = 0
@@ -449,7 +451,7 @@ _LSUM_TABLE = {
 
 
 def translate_periodic(
-    ks, kpar, a, rs, out, in_=None, rsin=None, poltype=None, eta=0
+    ks, kpar, a, rs, out, in_=None, rsin=None, poltype=None, eta=0, *, nshells=None
 ) -> jnp.ndarray:
     """Translation of spherical waves in a 1d, 2d or 3d periodic arrangement.
 
@@ -472,6 +474,12 @@ def translate_periodic(
         rsin: Origins of the source modes (default ``rs``).
         poltype: ``"helicity"`` or ``"parity"``; default ``treax._config.POLTYPE``.
         eta: Ewald parameter (0: automatic).
+        nshells: Static shell counts ``(n_real, n_rec)`` (or one for both) of the
+            lattice sums; None: host pre-pass, or treams' cap for traced ``ks``,
+            ``kpar``, ``a`` or ``rs`` (see :func:`treax.lattice.estimate_nshells`).
+
+    ``kpar``, ``a`` and the origins may be traced (``jit``, ``grad``, ``vmap``); the
+    lattice dimension follows from the shape of ``a``.
 
     Returns:
         Complex ``(n_out, n_in)``, or ``(K, n_out, n_in)`` for batched ``ks``.
@@ -503,7 +511,7 @@ def translate_periodic(
         isinstance(ks, jax.core.Tracer)
         or not bool(np.all(np.asarray(ks)[:, 0] == np.asarray(ks)[:, 1]))
     )
-    kpar = np.asarray(kpar, float)
+    kpar = jnp.asarray(kpar, float)  # may be traced (#131)
     dim = 1 if np.ndim(a) == 0 else np.shape(a)[0]
     if kpar.ndim == (0 if dim == 1 else 1):
         kpar_b = kpar
@@ -513,7 +521,7 @@ def translate_periodic(
     table = getattr(lattice, _LSUM_TABLE[dim])
     kk = ks if two else ks[:, :1]
     # (K, nk, n, m, L, M)
-    dl = table(pmax, kk[:, :, None, None], kpar_b, a, rsdiff, eta)
+    dl = table(pmax, kk[:, :, None, None], kpar_b, a, rsdiff, eta, nshells=nshells)
     q_l = np.concatenate([np.full(2 * p + 1, p) for p in range(pmax + 1)])
     q_m = np.concatenate([np.arange(-p, p + 1) for p in range(pmax + 1)])
     dl = dl[..., q_l, q_m + pmax]  # (K, nk, n, m, Q) in treams' mode order

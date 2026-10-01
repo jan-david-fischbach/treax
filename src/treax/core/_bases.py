@@ -560,20 +560,28 @@ class CylindricalWaveBasis(_LocalBasis):
         return _new(cls, cls._fields(table, kzs[..., ikz], positions, lattice, kpar))
 
     @classmethod
-    def diffr_orders(cls, kz, mmax, lattice, bmax, nmax=1, positions=None):
+    def diffr_orders(
+        cls, kz, mmax, lattice, bmax=None, nmax=1, positions=None, *, nkz=None
+    ):
         """Basis for a system periodic along z (_core.py:554).
 
         Args:
             kz: Wave vector z-component, scalar or one per wave number ``(K,)``.
             mmax: Maximal ``|m|``.
             lattice: :class:`Lattice` or pitch (the z-part is used).
-            bmax: Maximal momentum transfer (concrete, it fixes the number of orders).
+            bmax: Maximal momentum transfer (concrete, it fixes the number of orders
+                from a concrete lattice).
             nmax: Number of positions.
             positions: Origins.
+            nkz: Static number of orders ``-nkz..nkz`` instead of ``bmax``, so the
+                lattice may be traced (#131).
         """
         lattice = Lattice(lattice)
         rec = Lattice(lattice, "z").reciprocal
-        nkz = int(np.floor(np.abs(bmax / concrete(rec, "diffr_orders"))))
+        if nkz is None:
+            if bmax is None:
+                raise ValueError("diffr_orders needs bmax or nkz")
+            nkz = int(np.floor(np.abs(bmax / concrete(rec, "diffr_orders"))))
         kz = as_inexact(kz)
         kzs = kz[..., None] + jnp.arange(-nkz, nkz + 1) * rec  # (nkz,) or (K, nkz)
         return cls.default(
@@ -822,19 +830,29 @@ class PlaneWaveBasisByComp(PlaneWaveBasis):
         )
 
     @classmethod
-    def diffr_orders(cls, kpar, lattice, bmax) -> PlaneWaveBasisByComp:
+    def diffr_orders(
+        cls, kpar, lattice, bmax=None, *, orders=None
+    ) -> PlaneWaveBasisByComp:
         """Diffraction orders of a 2d lattice within ``bmax`` (_core.py:1009).
 
         Args:
             kpar: Tangential wave vector ``(2,)`` or one per wave number ``(K, 2)``.
-            lattice: 2d :class:`Lattice` (concrete, it fixes the orders).
+            lattice: 2d :class:`Lattice` (concrete unless ``orders`` is given).
             bmax: Maximal momentum transfer (concrete).
+            orders: Static integer diffraction orders ``(n, 2)`` instead of ``bmax``,
+                so the lattice may be traced (#131); e.g. the orders of a
+                representative lattice,
+                ``treax.lattice.diffr_orders_circle(lattice.reciprocal, bmax)``.
         """
         lattice = Lattice(lattice)
         if lattice.dim != 2:
             raise ValueError("invalid lattice dimensions")
         latrec = lattice.reciprocal
-        orders = la.diffr_orders_circle(concrete(latrec, "diffr_orders"), bmax)
+        if orders is None:
+            if bmax is None:
+                raise ValueError("diffr_orders needs bmax or orders")
+            orders = la.diffr_orders_circle(concrete(latrec, "diffr_orders"), bmax)
+        orders = np.asarray(orders, int).reshape(-1, 2)
         kpar = as_inexact(kpar)  # (2,) or one per wave number (K, 2)
         kpars = kpar[..., None, :] + jnp.asarray(orders, latrec.dtype) @ latrec
         wv = WaveVector((kpar[..., 0], kpar[..., 1]), alignment=lattice.alignment)

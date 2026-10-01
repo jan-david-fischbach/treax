@@ -51,9 +51,13 @@ labels (cylindrical `kz`, plane wave components) and positions are dynamic data
 - Wrap computations in `jax.jit`; differentiate with `jax.grad`/`jax.value_and_grad`.
 - Comparisons and set operations of `Material`, `Lattice`, `WaveVector` and bases decide
   on values and raise under `jit` ("needs concrete values").
-- Lattice expansions need concrete `kpar` and lattice vectors (they pick the lattice
-  sum truncation on the host, ADR-005); call them outside `jit` (#131 tracks traced
-  support). `k0`, materials, radii and positions may be traced.
+- Lattice expansions work with traced `k0`, `kpar`, lattice vectors, positions and
+  cylindrical `kz`. The lattice sums pick their truncation on the host from concrete
+  inputs (ADR-005); under `jit` pass `nshells` from
+  `treax.lattice.estimate_nshells` on a representative example (see the
+  [performance guide](performance.md)), else treams' fixed, larger cap is used. The
+  diffraction orders of `diffr_orders` need a concrete lattice or explicit
+  `orders`/`nkz`.
 - Loops over `k0` in Python are slow in treax (eager dispatch). Batch instead, see the
   [performance guide](performance.md).
 
