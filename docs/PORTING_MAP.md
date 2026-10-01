@@ -57,6 +57,6 @@ Update the status column in the PR that closes the issue.
 | `_operators.py:1301-2159` fields | `core/_fields.py` | [#56](https://github.com/jan-david-fischbach/treax/issues/56) [6.5] | ✅ (efield, hfield, dfield, bfield, gfield, ffield and their operators for all bases; output `(K, *points, 3, N)`) |
 | `_tmatrix.py` TMatrix, illumination helpers | `core/_tmatrix.py` | [#57](https://github.com/jan-david-fischbach/treax/issues/57) [6.6] | ✅ (sphere with dispersive `(K,)` materials, cluster, interaction/latticeinteraction solves, xs_ext_avg, xs_sca_avg, cd, chi, db, xs, valid_points; plane_wave, plane_wave_angle, spherical_wave, cylindrical_wave) |
 | `_tmatrix.py` TMatrixC | `core/_tmatrix.py` | [#58](https://github.com/jan-david-fischbach/treax/issues/58) [6.7] | ✅ (cylinder with dispersive `(K,)` materials, cluster, interaction solves, from_array, xw_ext_avg, xw_sca_avg, xw, krhos, valid_points; shares the base with TMatrix) |
-| `_smatrix.py` | `core/_smatrix.py` | [#59](https://github.com/jan-david-fischbach/treax/issues/59) [6.8] | ⬜ |
+| `_smatrix.py` | `core/_smatrix.py` | [#59](https://github.com/jan-david-fischbach/treax/issues/59) [6.8] | ✅ (SMatrix, SMatrices as a PyTree: interface, propagation, slab, stack, from_array, batched Redheffer add, double, illuminate, tr, cd, periodic, bands_kz; chirality_density, poynting_avg_z) |
 | `io.py` | `io.py` | [#60](https://github.com/jan-david-fischbach/treax/issues/60) [6.9] | ⬜ |
 | `ebcm.py` | `ebcm.py` | [#61](https://github.com/jan-david-fischbach/treax/issues/61) [6.10] | ⬜ |
