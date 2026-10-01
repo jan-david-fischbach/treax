@@ -87,7 +87,8 @@ Measurements (`docs/benchmarks/e1.2.md`, script `benchmarks/spikes/e1_2_pytrees/
   Results of operations are plain `PhysicsArray`s, as `relax` does in treams.
 * Transformations use plain `jax.jit`/`jax.grad`/`jax.vmap` on the Modules. Changing a
   field uses `eqx.tree_at`, and `eqx.filter_*` is not needed.
-* Skeleton: `src/treax/core/_types.py`. Tests: `tests/unit/test_core_types.py`.
+* Skeleton: `src/treax/core/_types.py`. Tests: `tests/unit/test_core_types.py`. The
+  bases live in `core/_bases.py` (#53) and `HashableArray` in `core/_util.py`.
 
 ## Consequences
 * A new basis (new modes) costs one retrace (about 0.2 s plus compile growth for real

@@ -32,3 +32,51 @@ def concrete(x, what: str) -> np.ndarray:
 def is_concrete(x) -> bool:
     """Whether ``x`` holds a concrete value (not a tracer)."""
     return not isinstance(x, jax.core.Tracer)
+
+
+class HashableArray:
+    """Immutable, hashable wrapper around a host NumPy array (static metadata).
+
+    Used for mode indices stored as ``eqx.field(static=True)``. JAX hashes the
+    treedef (and therefore every static field) on every call of a jitted function
+    and compares it with ``==`` on a cache hit. A tuple of Python ints costs O(N)
+    for both; this wrapper caches the hash (O(N) once, at construction) and short
+    circuits equality on identity.
+
+    Args:
+        array: Array-like; it is copied and made read-only.
+    """
+
+    __slots__ = ("_array", "_hash")
+
+    def __init__(self, array):
+        arr = np.array(array, copy=True)
+        arr.flags.writeable = False
+        self._array = arr
+        self._hash = hash((arr.shape, arr.dtype.str, arr.tobytes()))
+
+    @property
+    def array(self) -> np.ndarray:
+        """The wrapped read-only array."""
+        return self._array
+
+    def __hash__(self):
+        return self._hash
+
+    def __eq__(self, other):
+        if self is other:
+            return True
+        if not isinstance(other, HashableArray):
+            return NotImplemented
+        return (
+            self._hash == other._hash
+            and self._array.shape == other._array.shape
+            and self._array.dtype == other._array.dtype
+            and bool(np.array_equal(self._array, other._array))
+        )
+
+    def __len__(self):
+        return len(self._array)
+
+    def __repr__(self):
+        return f"HashableArray({self._array!r})"

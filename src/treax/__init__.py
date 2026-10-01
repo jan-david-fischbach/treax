@@ -12,6 +12,28 @@ import jax
 jax.config.update("jax_enable_x64", True)
 
 from treax import misc, special  # noqa: E402
-from treax.core import Lattice, Material, WaveVector  # noqa: E402
+from treax.core import (  # noqa: E402
+    BasisSet,
+    CylindricalWaveBasis,
+    Lattice,
+    Material,
+    PlaneWaveBasis,
+    PlaneWaveBasisByComp,
+    PlaneWaveBasisByUnitVector,
+    SphericalWaveBasis,
+    WaveVector,
+)
 
-__all__ = ["Lattice", "Material", "WaveVector", "misc", "special"]
+__all__ = [
+    "BasisSet",
+    "CylindricalWaveBasis",
+    "Lattice",
+    "Material",
+    "PlaneWaveBasis",
+    "PlaneWaveBasisByComp",
+    "PlaneWaveBasisByUnitVector",
+    "SphericalWaveBasis",
+    "WaveVector",
+    "misc",
+    "special",
+]
