@@ -214,6 +214,98 @@ class TestPermute:
         assert treax.permute(basis=b, k0=5, material=1).bases[0] == a
 
 
+class TestExpand:
+    def test_sw_sw_sing(self):
+        a = treax.SphericalWaveBasis([[2, 0, 0]], [0, 1, 1])
+        b = treax.SphericalWaveBasis([[1, -1, 0], [1, 1, 0]])
+        x = treax.expand(
+            (a, b), ("regular", "singular"), k0=3, material=(1, 2, 0),
+            where=[True, False],
+        )  # fmt: skip
+        y = sw.translate(2, 0, 0, 1, -1, 0, 6, 0.25 * np.pi, 0.5 * np.pi)
+        assert close(x.data, [[[y, 0]]])
+        assert x.bases == (a, b) and x.poltype == "helicity" and np.all(x.k0 == 3)
+        assert x.material == treax.Material(1, 2, 0)
+        assert x.modetypes == ("regular", "singular")
+
+    def test_cw_cw_sing(self):
+        a = treax.CylindricalWaveBasis([[0.2, 0, 0]], [0, 1, 1])
+        b = treax.CylindricalWaveBasis([[0.2, -1, 0], [0.2, 1, 0]])
+        x = treax.expand(
+            (a, b), ("regular", "singular"), k0=3, material=(1, 2, 0),
+            where=[True, False],
+        )  # fmt: skip
+        y = cw.translate(0.2, 0, 0, 0.2, -1, 0, np.sqrt(18 - 0.04), np.pi / 2, 1)
+        assert close(x.data, [[[y, 0]]])
+        assert x.modetypes == ("regular", "singular") and x.bases == (a, b)
+
+    def test_sw_cw(self):
+        a = treax.SphericalWaveBasis([[1, 1, 0]])
+        b = treax.CylindricalWaveBasis([[0.3, 1, 0], [0.1, 1, 0]])
+        x = treax.expand((a, b), k0=3, material=(1, 4, 0), where=[True, False])
+        assert close(x.data, [[[cw.to_sw(1, 1, 0, 0.3, 1, 0, 6), 0]]])
+        assert x.modetype == "regular" and x.poltype == "helicity"
+
+    def test_pw_pw(self):
+        a = treax.PlaneWaveBasisByUnitVector([[3, 0, 4, 0], [0, 0, 5, 0]])
+        b = treax.PlaneWaveBasisByUnitVector([[3, 0, 4, 0], [0, 5, 0, 0]])
+        x = treax.expand((a, b), k0=2.5, material=(2, 2, 0), where=[True, False])
+        assert close(x.data, [[[1, 0], [0, 0]]])
+        assert x.material == treax.Material(2, 2, 0)
+
+    def test_cw_pw(self):
+        a = treax.CylindricalWaveBasis([[3, 1, 0]], [1, 2, 3])
+        b = treax.PlaneWaveBasisByUnitVector([[0, 4, 3, 0], [0, 4, 3, 1]])
+        x = treax.expand((a, b), k0=5, where=[True, False])
+        y = pw.to_cw(3, 1, 0, 0, 4, 3, 0) * pw.translate(0, 4, 3, 1, 2, 3)
+        assert close(x.data, [[[y, 0]]])
+        assert x.modetypes == ("regular", None)
+
+    def test_sw_pw(self):
+        a = treax.SphericalWaveBasis([[3, 1, 0]], [1, 2, 3])
+        b = treax.PlaneWaveBasisByUnitVector([[0, 4, 3, 0], [0, 4, 3, 1]])
+        x = treax.expand((a, b), k0=5, where=[True, False])
+        y = pw.to_sw(3, 1, 0, 0, 4, 3, 0) * pw.translate(0, 4, 3, 1, 2, 3)
+        assert close(x.data, [[[y, 0]]])
+        assert x.modetypes == ("regular", None)
+
+    def test_invalid(self):
+        b = treax.SphericalWaveBasis.default(1)
+        with pytest.raises(ValueError):
+            treax.expand(b, ("singular", "regular"), k0=1)
+        with pytest.raises(TypeError):
+            treax.expand((treax.CylindricalWaveBasis.default([0], 1), b), k0=1)
+
+    def test_attribute(self):
+        # a T-matrix at the origin expanded into a basis with a shifted origin
+        b0 = treax.SphericalWaveBasis.default(2)
+        b1 = treax.SphericalWaveBasis.default(2, positions=[0.1, 0.2, 0.3])
+        rng = np.random.default_rng(57)
+        t = treax.PhysicsArray(
+            rng.normal(size=(1, 16, 16)), k0=1.2, basis=b0,
+            modetype=("singular", "regular"),
+        )  # fmt: skip
+        out = t.expand(b1)
+        ref = treax.expand((b1, b0), "singular", k0=1.2) @ t
+        ref = ref @ treax.expand((b0, b1), "regular", k0=1.2)
+        assert close(out.data, ref.data, 1e-13)
+        assert out.bases[0].compatible(b1)
+
+    def test_k_axis_grad(self):
+        pos = jnp.array([[0.0, 0, 0], [0.4, 0.1, -0.2]])
+
+        def f(pos, k0):
+            b = treax.SphericalWaveBasis.default(2, 2, pos)
+            return treax.expand(b, ("regular", "singular"), k0=k0, material=2.25).data
+
+        k0 = jnp.array([1.0, 1.7])
+        full = f(pos, k0)
+        assert full.shape == (2, 32, 32)
+        assert close(full[1], f(pos, k0[1])[0], 1e-14)
+        g = jax.grad(lambda p: jnp.sum(jnp.abs(f(p, k0)) ** 2))(pos)
+        assert np.all(np.isfinite(g)) and np.any(g != 0)
+
+
 class TestJax:
     def test_k_axis_and_grad(self):
         b = treax.SphericalWaveBasis.default(2)
@@ -295,3 +387,42 @@ class TestOracle:
                     np.asarray(treams.permute(n, basis=ref, k0=1.3, material=2.25)),
                     rtol=1e-13, atol=1e-15,
                 )  # fmt: skip
+
+    def test_expand(self):
+        treams = pytest.importorskip("treams")
+        pos = [[0, 0, 0], [0.5, 0.2, -0.1], [-0.3, 0.6, 0.4]]
+        mat = (2.25 + 0.1j, 1.1, 0.05)
+        ours = treax.SphericalWaveBasis.default(2, 3, pos)
+        ref = treams.SphericalWaveBasis.default(2, 3, pos)
+        for mt in ("regular", ("regular", "singular"), "singular"):
+            np.testing.assert_allclose(
+                treax.expand(ours, mt, k0=1.3, material=mat).data[0],
+                np.asarray(treams.expand(ref, mt, k0=1.3, material=mat)),
+                rtol=1e-11, atol=1e-13,
+            )  # fmt: skip
+        ours = treax.CylindricalWaveBasis.default([0.1, -0.3], 2, 3, pos)
+        ref = treams.CylindricalWaveBasis.default([0.1, -0.3], 2, 3, pos)
+        for mt in ("regular", ("regular", "singular")):
+            np.testing.assert_allclose(
+                treax.expand(ours, mt, k0=1.3, material=mat).data[0],
+                np.asarray(treams.expand(ref, mt, k0=1.3, material=mat)),
+                rtol=1e-11, atol=1e-13,
+            )  # fmt: skip
+        sph = (treax.SphericalWaveBasis.default(2, 3, pos),
+               treams.SphericalWaveBasis.default(2, 3, pos))  # fmt: skip
+        cyl = (treax.CylindricalWaveBasis.default([0.1, -0.3], 2, 3, pos),
+               treams.CylindricalWaveBasis.default([0.1, -0.3], 2, 3, pos))  # fmt: skip
+        kp = np.array([[0.1, 0.2], [0.3, -0.4]])
+        pwb = (treax.PlaneWaveBasisByComp.default(kp),
+               treams.PlaneWaveBasisByComp.default(kp))  # fmt: skip
+        q = np.array([[0.1, 0.2, 0.9], [0.3, -0.4, 0.5]])
+        pwa = (treax.PlaneWaveBasisByUnitVector.default(q),
+               treams.PlaneWaveBasisByUnitVector.default(q))  # fmt: skip
+        # treams' pw.to_cw rejects the complex kz of PlaneWaveBasisByComp.kvecs (D36)
+        pairs = ((sph, cyl), (sph, pwb), (sph, pwa), (cyl, pwa))
+        for (o_to, r_to), (o_in, r_in) in pairs:
+            np.testing.assert_allclose(
+                treax.expand((o_to, o_in), k0=1.3, material=2.25).data[0],
+                np.asarray(treams.expand((r_to, r_in), k0=1.3, material=2.25)),
+                rtol=1e-11, atol=1e-13,
+            )  # fmt: skip

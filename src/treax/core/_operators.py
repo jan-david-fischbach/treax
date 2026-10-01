@@ -37,12 +37,14 @@ from treax.core._util import is_concrete
 
 __all__ = [
     "ChangePoltype",
+    "Expand",
     "Operator",
     "OperatorAttribute",
     "Permute",
     "Rotate",
     "Translate",
     "changepoltype",
+    "expand",
     "permute",
     "rotate",
     "translate",
@@ -389,6 +391,223 @@ def permute(n=1, *, basis, k0=None, material=None, modetype=None, poltype=None):
     return PhysicsArray(data, basis=(basis.permute(n), basis), poltype=poltype)
 
 
+# ------------------------------------------------------------------------ expand
+
+
+def _pair_coords(to_basis, basis, convert):
+    """Separations between all origins of two bases in coordinates ``(P_out, P_in, 3)``.
+
+    Coincident origins get the radius 0 with the angles of the z axis, so the
+    gradients stay finite (double where).
+    """
+    vec = to_basis.positions[:, None, :] - basis.positions[None, :, :]
+    zero = jnp.all(vec == 0, axis=-1)
+    coords = convert(jnp.where(zero[..., None], jnp.array([0.0, 0.0, 1.0]), vec))
+    return coords.at[..., 0].set(jnp.where(zero, 0.0, coords[..., 0])), zero
+
+
+def _sw_coupling(to_basis, basis, ks, poltype, singular):
+    """Spherical wave translation between all origins of two bases ``(K, N, M)``.
+
+    The order tables are evaluated once per pair of origins and gathered with the
+    static indices of the modes (like ``sw.translate_matrix``, #119).
+    """
+    helicity = poltype == "helicity"
+    lo, mo, po, qo = to_basis.l, to_basis.m, to_basis.pol, to_basis.pidx
+    li, mi, pi, qi = basis.l, basis.m, basis.pol, basis.pidx
+    lmax = int(max(lo.max(initial=1), li.max(initial=1)))
+    rs, _ = _pair_coords(to_basis, basis, sp.car2sph)
+    dist, theta, phi = rs[..., 0], rs[..., 1], rs[..., 2]
+    ta, tb = (
+        (sp.tl_vsw_A_table, sp.tl_vsw_B_table)
+        if singular
+        else (sp.tl_vsw_rA_table, sp.tl_vsw_rB_table)
+    )
+    idx = (
+        qo[:, None], qi[None, :],
+        (lo * lo - 1 + lo + mo)[:, None], (li * li - 1 + li + mi)[None, :],
+    )  # fmt: skip
+
+    def block(k):
+        kr = jnp.asarray(k)[..., None, None] * dist
+        small = jnp.abs(kr) < 1e-16 if singular else jnp.zeros(kr.shape, bool)
+        krs = jnp.where(small, 1.0, kr)
+        a = ta(lmax, krs, theta, phi)[(..., *idx)]
+        b = tb(lmax, krs, theta, phi)[(..., *idx)]
+        out = sw._combine(a, b, po[:, None], pi[None, :], helicity)
+        return jnp.where(small[(..., qo[:, None], qi[None, :])], 0j, out)
+
+    if helicity:
+        return jnp.where(pi[None, :] == 0, block(ks[..., 0]), block(ks[..., 1]))
+    return block(ks[..., 0])
+
+
+def _sw_sw_expand(basis, to_basis, to_modetype, k0, material, modetype, poltype, where):
+    if not (
+        modetype == "regular" == to_modetype
+        or modetype == "singular" == to_modetype
+        or (modetype == "singular" and to_modetype == "regular")
+    ):
+        raise ValueError(f"invalid expansion from {modetype} to {to_modetype}")
+    res = _sw_coupling(
+        to_basis, basis, material.ks(k0), poltype, modetype != to_modetype
+    )
+    mt = (to_modetype, modetype) if modetype != to_modetype else None
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), poltype, mt, material=material
+    )
+
+
+def _sw_cw_expand(basis, to_basis, k0, material, poltype, where):
+    ks = material.ks(k0)[..., basis.pol]
+    res = cw.to_sw(
+        to_basis.l[:, None], to_basis.m[:, None], to_basis.pol[:, None],
+        _row(basis.kz), basis.m[None, :], basis.pol[None, :], _row(ks),
+        poltype=poltype,
+    )  # fmt: skip
+    return PhysicsArray(
+        _masked(res, where, _pidx_mask(to_basis, basis)), k0, (to_basis, basis),
+        poltype, ("regular", "regular"), material=material,
+    )  # fmt: skip
+
+
+def _origins(to_basis):
+    """Origins of the destination modes as three columns ``(N, 1)``."""
+    pos = to_basis.positions[to_basis.pidx]
+    return tuple(pos[:, i, None] for i in range(3))
+
+
+def _sw_pw_expand(basis, to_basis, k0, material, modetype, poltype, where):
+    if isinstance(basis, PlaneWaveBasisByComp):
+        modetype = "up" if modetype is None else modetype
+    kvecs = basis.kvecs(k0, material, modetype)
+    rows = tuple(_row(k) for k in kvecs)
+    res = pw.to_sw(
+        to_basis.l[:, None], to_basis.m[:, None], to_basis.pol[:, None], *rows,
+        basis.pol[None, :], poltype=poltype,
+    ) * pw.translate(*rows, *_origins(to_basis))  # fmt: skip
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), poltype, ("regular", modetype),
+        material=material,
+    )  # fmt: skip
+
+
+def _cw_cw_expand(basis, to_basis, to_modetype, k0, material, modetype, where):
+    if modetype == "regular" == to_modetype or modetype == "singular" == to_modetype:
+        singular, mt = False, None
+    elif modetype == "singular" and to_modetype == "regular":
+        singular, mt = True, (to_modetype, modetype)
+    else:
+        raise ValueError(f"invalid expansion from {modetype} to {to_modetype}")
+    rs, zero = _pair_coords(to_basis, basis, sp.car2cyl)
+    # the z axis is (rho, phi, z) = (0, 0, 1): set z back to 0 for coincident origins
+    rs = rs.at[..., 2].set(jnp.where(zero, 0.0, rs[..., 2]))
+    rs = rs[to_basis.pidx[:, None], basis.pidx[None, :]]  # (N, M, 3)
+    krhos = material.krhos(k0, basis.kz, basis.pol)
+    res = cw.translate(
+        _col(to_basis.kz), to_basis.m[:, None], to_basis.pol[:, None],
+        _row(basis.kz), basis.m[None, :], basis.pol[None, :],
+        _row(krhos) * rs[..., 0], rs[..., 1], rs[..., 2], singular=singular,
+    )  # fmt: skip
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), modetype=mt, material=material
+    )
+
+
+def _cw_pw_expand(basis, to_basis, k0, material, modetype, where):
+    if isinstance(basis, PlaneWaveBasisByComp):
+        modetype = "up" if modetype is None else modetype
+    kvecs = basis.kvecs(k0, material, modetype)
+    rows = tuple(_row(k) for k in kvecs)
+    res = pw.to_cw(
+        _col(to_basis.kz), to_basis.m[:, None], to_basis.pol[:, None], *rows,
+        basis.pol[None, :],
+    ) * pw.translate(*rows, *_origins(to_basis))  # fmt: skip
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), modetype=("regular", modetype),
+        material=material,
+    )  # fmt: skip
+
+
+def _pw_pw_expand(basis, to_basis, k0, material, modetype, where):
+    if isinstance(basis, PlaneWaveBasisByComp):
+        modetype = "up" if modetype is None else modetype
+    kvecs = basis.kvecs(k0, material, modetype)
+    if isinstance(to_basis, PlaneWaveBasisByComp):
+        modetype = "up" if modetype is None else modetype
+    to_kvecs = to_basis.kvecs(k0, material, modetype)
+    mask = True
+    for a, b in zip(to_kvecs, kvecs, strict=True):
+        mask = mask & (_col(a) == _row(b))
+    data = _masked(jnp.ones(()), where, mask).astype(int)
+    return PhysicsArray(
+        data, k0, (to_basis, basis), modetype=modetype, material=material
+    )
+
+
+def expand(
+    basis, modetype=None, *, k0=None, material=None, poltype=None, where=True
+) -> PhysicsArray:
+    """Expansion matrix from one basis (and mode type) into another (_operators.py:715).
+
+    Available: spherical/cylindrical waves into the same kind (``regular`` to
+    ``regular``, ``singular`` to ``singular`` or ``singular`` to ``regular`` between
+    different origins), cylindrical into spherical waves, plane waves into plane,
+    cylindrical or spherical waves.
+
+    Args:
+        basis: Basis or ``(to_basis, basis)``.
+        modetype: Mode type of the input or ``(to_modetype, modetype)``.
+        k0: Vacuum wave number, scalar or ``(K,)``.
+        material: :class:`Material` or tuple. Defaults to vacuum.
+        poltype: ``"helicity"`` or ``"parity"``.
+        where: Mask of the entries to evaluate.
+
+    Returns:
+        :class:`PhysicsArray` ``(K, N_out, N_in)``.
+    """
+    to_basis, basis = _pair(basis)
+    if isinstance(modetype, tuple | list):
+        to_modetype, modetype = modetype
+    else:
+        to_modetype = None
+    poltype = _poltype(poltype)
+    material = Material() if material is None else Material(material)
+    if isinstance(basis, SphericalWaveBasis) and isinstance(
+        to_basis, SphericalWaveBasis
+    ):
+        modetype = "regular" if modetype is None else modetype
+        to_modetype = modetype if to_modetype is None else to_modetype
+        return _sw_sw_expand(
+            basis, to_basis, to_modetype, k0, material, modetype, poltype, where
+        )
+    if isinstance(basis, CylindricalWaveBasis):
+        if isinstance(to_basis, CylindricalWaveBasis):
+            modetype = "regular" if modetype is None else modetype
+            to_modetype = modetype if to_modetype is None else to_modetype
+            return _cw_cw_expand(
+                basis, to_basis, to_modetype, k0, material, modetype, where
+            )
+        if isinstance(to_basis, SphericalWaveBasis):
+            if modetype != "regular" and to_modetype not in (None, "regular"):
+                raise ValueError("invalid modetype")
+            return _sw_cw_expand(basis, to_basis, k0, material, poltype, where)
+    if isinstance(basis, PlaneWaveBasis):
+        if isinstance(to_basis, PlaneWaveBasis):
+            return _pw_pw_expand(basis, to_basis, k0, material, modetype, where)
+        if isinstance(to_basis, CylindricalWaveBasis):
+            if to_modetype not in (None, "regular"):
+                raise ValueError("invalid modetype")
+            return _cw_pw_expand(basis, to_basis, k0, material, modetype, where)
+        if isinstance(to_basis, SphericalWaveBasis):
+            if to_modetype not in (None, "regular"):
+                raise ValueError("invalid modetype")
+            return _sw_pw_expand(
+                basis, to_basis, k0, material, modetype, poltype, where
+            )
+    raise TypeError("invalid basis")
+
+
 # ---------------------------------------------------------------------- framework
 
 
@@ -607,7 +826,56 @@ class Permute(Operator):
         return self.FUNC(-self._args[0], **kwargs)
 
 
+class Expand(Operator):
+    """Expansion into another basis (and mode type), see :func:`expand`."""
+
+    _FUNC = staticmethod(expand)
+
+    def __init__(self, basis, modetype=None, *, isinv=False):
+        args = (basis,) if modetype is None else (basis, modetype)
+        super().__init__(*args, isinv=isinv)
+
+    def __call__(self, **kwargs):
+        if self.isinv:
+            return self._call_inv(**kwargs)
+        args = list(self._args)
+        if "basis" in kwargs and not isinstance(args[0], tuple):
+            args[0] = (args[0], kwargs.pop("basis"))
+        if "modetype" in kwargs and len(args) > 1 and not isinstance(args[1], tuple):
+            args[1] = (args[1], kwargs.pop("modetype"))
+        return self.FUNC(*args, **kwargs)
+
+    def _call_inv(self, **kwargs):
+        args = list(self._args)
+        if "basis" in kwargs and not isinstance(args[0], tuple):
+            args[0] = (kwargs.pop("basis"), args[0])
+        if "modetype" in kwargs and len(args) > 1 and not isinstance(args[1], tuple):
+            args[1] = (kwargs.pop("modetype"), args[1])
+        return self.FUNC(*args, **kwargs)
+
+    def get_kwargs(self, obj, dim=-1):
+        kwargs = super().get_kwargs(obj, dim)
+        for name in ("basis", "modetype"):
+            val = getattr(obj, name, None)
+            if isinstance(val, tuple):
+                val = val[dim]
+            if val is not None:
+                kwargs[name] = val
+        return kwargs
+
+    @property
+    def inv(self):
+        """Inverse expansion (not available for all expansions)."""
+        basis, modetype = (*self._args, None)[:2]
+        if isinstance(basis, tuple):
+            basis = tuple(basis[::-1])
+        if isinstance(modetype, tuple):
+            modetype = tuple(modetype[::-1])
+        return type(self)(basis, modetype, isinv=not self.isinv)
+
+
 PhysicsArray.changepoltype = OperatorAttribute(ChangePoltype)
+PhysicsArray.expand = OperatorAttribute(Expand)
 PhysicsArray.permute = OperatorAttribute(Permute)
 PhysicsArray.rotate = OperatorAttribute(Rotate)
 PhysicsArray.translate = OperatorAttribute(Translate)
