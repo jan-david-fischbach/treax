@@ -102,6 +102,38 @@ class TestConvergence:
             lattice.dsumsw1d(1, 2.0, 0.1, 1.1, 0.2, -1)
 
 
+class TestShells:
+    """Many shells at once (``i`` an index array, #62)."""
+
+    CASES = [
+        ("dsumsw1d", (3, 2.0, 0.2, 1.1, 0.3)),
+        ("dsumcw1d", (-2, 2.0, 0.2, 1.1, 0.5)),
+        ("dsumsw1d_shift", (3, 1, 2.0, 0.1, 1.1, [0.2, 0.2, 0.1])),
+        ("dsumcw1d_shift", (-2, 2.0, 0.1, 1.1, [0.2, 0.1])),
+        ("dsumsw2d", (3, 1, 2.0, [0.1, 0.2], A2, [0.0, 0.0])),
+        ("dsumsw2d_shift", (3, 1, 2.0, [0.1, 0.2], A2, [0.2, 0.2, 0.1])),
+        ("dsumcw2d", (2, 2.0, [0.1, 0.2], A2, [0.2, 0.0])),
+        ("dsumsw3d", (2, 1, 2.0, [0.1, 0.2, -0.3], A3, [0.2, -0.3, 0.4])),
+    ]
+
+    @pytest.mark.parametrize(("name", "args"), CASES)
+    def test_matches_single_shells(self, name, args):
+        f = getattr(lattice, name)
+        many = np.asarray(f(*args, np.arange(4)))
+        one = np.array([complex(f(*args, i)) for i in range(4)])
+        np.testing.assert_allclose(many, one, rtol=1e-13, atol=1e-15)
+
+    def test_ewald_vs_direct_1d(self):
+        # damped (Im k > 0): the direct sum converges quickly
+        for name, mode in (("sw1d", (2,)), ("cw1d", (-1,))):
+            args = (1.1 + 0.3j, 0.2, 1.1, 0.3)
+            direct = np.sum(
+                getattr(lattice, "dsum" + name)(*mode, *args, np.arange(400))
+            )
+            ewald = getattr(lattice, "lsum" + name)(*mode, *args, 0)
+            np.testing.assert_allclose(direct, ewald, rtol=1e-8)
+
+
 @pytest.mark.oracle
 class TestOracle:
     @pytest.mark.parametrize("i", [0, 2])
