@@ -1,0 +1,30 @@
+name: Docs
+# Builds the documentation site (mkdocs, strict: broken links and API references fail).
+# It does not deploy; publishing the site is done by the maintainer.
+on:
+  pull_request:
+    paths: ["docs/**", "mkdocs.yml", "src/**", "examples/**", "README.md"]
+  push:
+    branches: [main]
+    paths: ["docs/**", "mkdocs.yml", "src/**", "examples/**", "README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_CACHE_DIR: ${{ github.workspace }}/../uv-cache
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: [self-hosted, treax]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - run: uv sync --locked --extra docs
+      - run: uv run mkdocs build --strict -d "${{ runner.temp }}/site"
