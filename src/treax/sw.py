@@ -217,11 +217,12 @@ def rotate_matrix(
     """
     lo, mo, po = _modes(modes_out, "modes_out")
     li, mi, pi = _modes(modes_in, "modes_in")
-    phi, theta, psi = (jnp.asarray(v)[..., None, None] for v in (phi, theta, psi))
-    return rotate(
-        lo[:, None], mo[:, None], po[:, None], li[None, :], mi[None, :], pi[None, :],
-        phi, theta, psi,
-    )  # fmt: skip
+    lmax = int(max(lo.max(), li.max()))
+    # one Wigner D table per set of angles, gathered for the mode pairs (#119)
+    d = sp.wignerd_table(lmax, phi, theta, psi)  # (..., L+1, 2L+1, 2L+1)
+    d = d[..., lo[:, None], mo[:, None] + lmax, mi[None, :] + lmax]
+    same = (lo[:, None] == li[None, :]) & (po[:, None] == pi[None, :])
+    return jnp.where(same, d, 0j)
 
 
 def _tau_pi(l, m, costheta):  # noqa: E741
