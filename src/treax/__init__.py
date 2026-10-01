@@ -16,7 +16,8 @@ from treax import (  # noqa: E402
     misc,
     special,
 )
+from treax._batch import map_k  # noqa: E402
 
 globals().update({name: getattr(core, name) for name in core.__all__})
 
-__all__ = [*core.__all__, "core", "misc", "special"]
+__all__ = [*core.__all__, "core", "map_k", "misc", "special"]

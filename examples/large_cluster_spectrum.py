@@ -47,9 +47,8 @@ def compute(wavelengths=WAVELENGTHS, n=64, lmax=2, radius=50.0, chunk=25):
     """
     k0s = 2 * np.pi / np.asarray(wavelengths)
     pos = jnp.asarray(positions(n))
-    out = [np.asarray(_xs(jnp.asarray(k0s[i : i + chunk]), lmax, radius, pos))
-           for i in range(0, len(k0s), chunk)]  # fmt: skip
-    return dict(xs=np.concatenate(out))
+    xs = treax.map_k(_xs, k0s, lmax, radius, pos, batch_size=chunk)
+    return dict(xs=np.asarray(xs))
 
 
 def treams_reference(wavelengths=WAVELENGTHS, n=64, lmax=2, radius=50.0):
