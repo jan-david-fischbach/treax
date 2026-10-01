@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import inspect
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -31,13 +32,15 @@ from treax.core._bases import (
     SphericalWaveBasis,
     _replace,
 )
+from treax.core._lattice import Lattice, WaveVector
 from treax.core._material import Material
 from treax.core._physicsarray import PhysicsArray
-from treax.core._util import is_concrete
+from treax.core._util import concrete, is_concrete
 
 __all__ = [
     "ChangePoltype",
     "Expand",
+    "ExpandLattice",
     "Operator",
     "OperatorAttribute",
     "Permute",
@@ -45,6 +48,7 @@ __all__ = [
     "Translate",
     "changepoltype",
     "expand",
+    "expandlattice",
     "permute",
     "rotate",
     "translate",
@@ -608,6 +612,249 @@ def expand(
     raise TypeError("invalid basis")
 
 
+# ----------------------------------------------------------------- expandlattice
+
+
+def _per_k(fn, *args):
+    """Evaluate ``fn`` for each entry of the leading K axis of ``args``.
+
+    The periodic kernels pick their lattice truncation on the host from concrete wave
+    numbers (ADR-005), so concrete inputs are looped over; traced ones use ``vmap``
+    (with the fallback truncation).
+    """
+    if all(is_concrete(a) for a in args):
+        n = args[0].shape[0]
+        return jnp.stack([fn(*(a[i] for a in args)) for i in range(n)])
+    return jax.vmap(fn)(*args)
+
+
+def _ks_rows(material, k0):
+    """Wave numbers ``(K, 2)``, reduced to ``(K, 1)`` for concrete achiral media."""
+    ks = jnp.atleast_2d(material.ks(k0))
+    if is_concrete(material.kappa) and not material.ischiral:
+        ks = ks[:, :1]
+    return ks
+
+
+def _kpar_list(kpar):
+    try:
+        return list(kpar)
+    except TypeError:
+        return [np.nan] * 3 if kpar is None else [kpar]
+
+
+def _isnan(x) -> bool:
+    return bool(np.isnan(np.asarray(x)))
+
+
+def _modes_with_kz(basis):
+    """``(pidx, kz, m, pol)`` of a cylindrical basis with host ``kz``."""
+    kz = np.asarray(basis.kz)
+    if kz.ndim != 1:
+        raise ValueError("lattice expansion needs kz without a K axis")
+    return basis.pidx, kz, basis.m, basis.pol
+
+
+def _swl_expand(basis, to_basis, eta, k0, kpar, lattice, material, poltype, where):
+    if lattice.dim == 3:
+        length = len(kpar)
+        if length == 1:
+            lattice = Lattice(lattice, "z")
+        elif length == 2:
+            lattice = Lattice(lattice, "xy")
+        elif _isnan(kpar[2]):
+            lattice = Lattice(lattice, "xy")
+        elif _isnan(kpar[0]) and _isnan(kpar[1]):
+            lattice = Lattice(lattice, "z")
+    kpar = WaveVector(tuple(kpar))
+    x = kpar[2] if lattice.dim == 1 else kpar[:2] if lattice.dim == 2 else kpar[:]
+    x = concrete(x, "expandlattice kpar")
+
+    def one(ks):
+        return sw.translate_periodic(
+            ks, x, lattice[...], to_basis.positions, to_basis[()], basis[()],
+            basis.positions, poltype=poltype, eta=eta,
+        )  # fmt: skip
+
+    res = _per_k(one, _ks_rows(material, k0))
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), poltype, ("regular", "singular"),
+        material=material, lattice=lattice, kpar=kpar,
+    )  # fmt: skip
+
+
+def _cw_sw_expand(basis, to_basis, k0, kpar, lattice, material, poltype, where):
+    ks = material.ks(k0)[..., basis.pol]
+    res = sw.periodic_to_cw(
+        _col(to_basis.kz), to_basis.m[:, None], to_basis.pol[:, None],
+        basis.l[None, :], basis.m[None, :], basis.pol[None, :], _row(ks),
+        Lattice(lattice, "z").volume, poltype=poltype,
+    )  # fmt: skip
+    return PhysicsArray(
+        _masked(res, where, _pidx_mask(to_basis, basis)), k0, (to_basis, basis),
+        poltype, "singular", material=material, lattice=lattice,
+        kpar=WaveVector(tuple(kpar)),
+    )  # fmt: skip
+
+
+def _source_shift(kvecs, basis):
+    """``exp(-i k r_source)`` for destination plane waves and source origins."""
+    pos = -basis.positions[basis.pidx]
+    return pw.translate(*(_col(k) for k in kvecs), *(pos[:, i] for i in range(3)))
+
+
+def _pw_sw_expand(
+    basis, to_basis, k0, kpar, lattice, material, modetype, poltype, where
+):
+    if modetype is None and isinstance(to_basis, PlaneWaveBasisByComp):
+        modetype = "up"
+    kvecs = to_basis.kvecs(k0, material, modetype)
+    res = _source_shift(kvecs, basis) * sw.periodic_to_pw(
+        *(_col(k) for k in kvecs), to_basis.pol[:, None],
+        basis.l[None, :], basis.m[None, :], basis.pol[None, :],
+        Lattice(lattice, "xy").volume, poltype=poltype,
+    )  # fmt: skip
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), poltype, (modetype, "singular"),
+        material=material, lattice=lattice, kpar=WaveVector(tuple(kpar)),
+    )  # fmt: skip
+
+
+def _cwl_expand(basis, to_basis, eta, k0, kpar, lattice, material, where):
+    if lattice.dim == 3:
+        length = len(kpar)
+        if length == 1:
+            lattice = Lattice(lattice, "x")
+        elif length == 2:
+            lattice = Lattice(lattice, "xy")
+        elif _isnan(kpar[1]):
+            lattice = Lattice(lattice, "x")
+            kpar = [kpar[0]]
+        else:
+            lattice = Lattice(lattice, "xy")
+    if lattice.dim == 1:
+        kpar = (
+            WaveVector(tuple(kpar)[:1], "x")
+            if len(kpar) < 3
+            else WaveVector(tuple(kpar))
+        )
+        x = kpar[0]
+    else:
+        kpar = WaveVector(tuple(kpar))
+        x = kpar[:2]
+    x = concrete(x, "expandlattice kpar")
+    out, in_ = _modes_with_kz(to_basis), _modes_with_kz(basis)
+
+    def one(ks):
+        return cw.translate_periodic(
+            ks, x, lattice[...], to_basis.positions, out, in_, basis.positions,
+            eta=eta,
+        )  # fmt: skip
+
+    res = _per_k(one, _ks_rows(material, k0))
+    for b in (to_basis, basis):
+        if b.kpar is not None:
+            kpar = kpar & b.kpar
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), modetype=("regular", "singular"),
+        material=material, lattice=lattice, kpar=kpar,
+    )  # fmt: skip
+
+
+def _pw_cw_expand(basis, to_basis, k0, lattice, kpar, material, modetype, where):
+    if modetype is None and isinstance(to_basis, PlaneWaveBasisByComp):
+        modetype = "up"
+    kpar = WaveVector(tuple(kpar), "x") if len(kpar) == 1 else WaveVector(tuple(kpar))
+    kvecs = to_basis.kvecs(k0, material, modetype)
+    res = _source_shift(kvecs, basis) * cw.periodic_to_pw(
+        *(_col(k) for k in kvecs), to_basis.pol[:, None],
+        _row(basis.kz), basis.m[None, :], basis.pol[None, :], lattice.volume,
+    )  # fmt: skip
+    return PhysicsArray(
+        _masked(res, where), k0, (to_basis, basis), modetype=(modetype, "singular"),
+        material=material, lattice=lattice, kpar=kpar,
+    )  # fmt: skip
+
+
+def expandlattice(
+    lattice=None,
+    kpar=None,
+    basis=None,
+    modetype=None,
+    *,
+    eta=0,
+    k0=None,
+    material=None,
+    poltype=None,
+    where=True,
+) -> PhysicsArray:
+    """Expansion of modes repeated on a lattice into another basis (_operators.py:1041).
+
+    Spherical waves on a 1d, 2d or 3d lattice into spherical waves (lattice sums),
+    on a 1d lattice into cylindrical waves and on a 2d lattice into plane waves;
+    cylindrical waves on a 1d or 2d lattice into cylindrical waves and on a 1d lattice
+    into plane waves.
+
+    The lattice sums pick their truncation from concrete wave numbers on the host
+    (ADR-005): ``kpar``, the lattice and cylindrical ``kz`` must be concrete; ``k0``
+    and the material may be traced (then a fixed, larger truncation is used).
+
+    Args:
+        lattice: :class:`Lattice` or its definition; defaults to ``basis.lattice``.
+        kpar: Tangential wave vector; defaults to the bases' ``kpar``.
+        basis: Basis or ``(to_basis, basis)``.
+        modetype: Mode type of the destination plane waves.
+        eta: Ewald split parameter (0: automatic).
+        k0: Vacuum wave number, scalar or ``(K,)``.
+        material: :class:`Material` or tuple. Defaults to vacuum.
+        poltype: ``"helicity"`` or ``"parity"``.
+        where: Mask of the entries to evaluate.
+
+    Returns:
+        :class:`PhysicsArray` ``(K, N_out, N_in)``.
+    """
+    to_basis, basis = _pair(basis)
+    if lattice is None and to_basis.lattice is not None:
+        lattice = to_basis.lattice
+    if not isinstance(lattice, Lattice) and np.size(lattice) == 1:
+        alignment = "x" if isinstance(basis, CylindricalWaveBasis) else "z"
+    elif isinstance(to_basis, PlaneWaveBasis) and isinstance(
+        basis, CylindricalWaveBasis
+    ):
+        alignment = "x"
+    else:
+        alignment = None
+    lattice = Lattice(lattice, alignment)
+    if kpar is None:
+        kpar = to_basis.kpar if basis.kpar is None else basis.kpar
+    kpar = _kpar_list(kpar)
+    poltype = _poltype(poltype)
+    material = Material() if material is None else Material(material)
+    if isinstance(modetype, tuple):
+        modetype = modetype[0]
+    if isinstance(basis, SphericalWaveBasis):
+        if isinstance(to_basis, SphericalWaveBasis):
+            return _swl_expand(
+                basis, to_basis, eta, k0, kpar, lattice, material, poltype, where
+            )
+        if isinstance(to_basis, CylindricalWaveBasis):
+            return _cw_sw_expand(
+                basis, to_basis, k0, kpar, lattice, material, poltype, where
+            )
+        if isinstance(to_basis, PlaneWaveBasis):
+            return _pw_sw_expand(
+                basis, to_basis, k0, kpar, lattice, material, modetype, poltype, where
+            )
+    if isinstance(basis, CylindricalWaveBasis):
+        if isinstance(to_basis, CylindricalWaveBasis):
+            return _cwl_expand(basis, to_basis, eta, k0, kpar, lattice, material, where)
+        if isinstance(to_basis, PlaneWaveBasis):
+            return _pw_cw_expand(
+                basis, to_basis, k0, lattice, kpar, material, modetype, where
+            )
+    raise TypeError("invalid basis")
+
+
 # ---------------------------------------------------------------------- framework
 
 
@@ -874,8 +1121,49 @@ class Expand(Operator):
         return type(self)(basis, modetype, isinv=not self.isinv)
 
 
+class ExpandLattice(Operator):
+    """Expansion of a periodic arrangement, see :func:`expandlattice`."""
+
+    _FUNC = staticmethod(expandlattice)
+
+    def __init__(self, lattice=None, kpar=None, basis=None, modetype=None, eta=0):
+        super().__init__(lattice, kpar, basis, modetype, eta)
+
+    def __call__(self, **kwargs):
+        args = list(self._args)
+        if "basis" in kwargs:
+            val = kwargs.pop("basis")
+            args[2] = val if args[2] is None else (args[2], val)
+        if "modetype" in kwargs and args[3] is None:
+            args[3] = kwargs.pop("modetype")
+        for i, name in enumerate(("lattice", "kpar")):
+            if name in kwargs and args[i] is None:
+                args[i] = kwargs.pop(name)
+            kwargs.pop(name, None)
+        if args[4] != 0:
+            kwargs["eta"] = args[4]
+        return self.FUNC(*args[:4], **kwargs)
+
+    def get_kwargs(self, obj, dim=-1):
+        kwargs = super().get_kwargs(obj, dim)
+        kwargs.pop("modetype", None)
+        for name in ("basis", "lattice", "kpar"):
+            val = getattr(obj, name, None)
+            if isinstance(val, tuple):
+                val = val[dim]
+            if val is not None:
+                kwargs[name] = val
+        return kwargs
+
+    @property
+    def inv(self):
+        """Not available for periodic arrangements."""
+        raise NotImplementedError
+
+
 PhysicsArray.changepoltype = OperatorAttribute(ChangePoltype)
 PhysicsArray.expand = OperatorAttribute(Expand)
+PhysicsArray.expandlattice = OperatorAttribute(ExpandLattice)
 PhysicsArray.permute = OperatorAttribute(Permute)
 PhysicsArray.rotate = OperatorAttribute(Rotate)
 PhysicsArray.translate = OperatorAttribute(Translate)

@@ -8,6 +8,7 @@ axis on ``k``, #44); ``periodic_to_pw``, ``periodic_to_cw`` and ``translate_peri
 
 import math
 
+import jax
 import numpy as np
 from jax import numpy as jnp
 from jax.typing import ArrayLike
@@ -459,7 +460,10 @@ def translate_periodic(
     rsin = jnp.atleast_2d(jnp.asarray(rsin, float))
     rsdiff = -rs[:, None, :] + rsin[None, :, :]  # (n_pos_out, n_pos_in, 3)
     ks = jnp.reshape(jnp.asarray(ks), (-1,))
-    two = ks.shape[0] == 2 and not bool(np.all(np.asarray(ks)[0] == np.asarray(ks)[1]))
+    # equal wave numbers (achiral) share one lattice sum; traced ones are kept apart
+    two = ks.shape[0] == 2 and (
+        isinstance(ks, jax.core.Tracer) or not bool(np.all(np.asarray(ks)[0] == ks[1]))
+    )
     kpar = np.asarray(kpar, float)
     dim = 1 if kpar.ndim == 0 else kpar.shape[-1]
     pmax = int(lo.max() + li.max())
