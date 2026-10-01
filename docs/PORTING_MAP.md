@@ -50,7 +50,7 @@ Update the status column in the PR that closes the issue.
 
 | treams | treax | issue | status |
 |---|---|---|---|
-| `_material.py`, `_lattice.py`, `misc.py` | `core/_material.py`, `core/_lattice.py`, `core/_misc.py` | [#52](https://github.com/jan-david-fischbach/treax/issues/52) [6.1] | ⬜ |
+| `_material.py`, `_lattice.py`, `misc.py` | `core/_material.py`, `core/_lattice.py`, `misc.py` | [#52](https://github.com/jan-david-fischbach/treax/issues/52) [6.1] | ✅ (Material, Lattice, WaveVector; misc: refractive_index, wave_vec_z. Comparisons and set operations need concrete values) |
 | `_core.py:40-1128` bases | `core/_bases.py` | [#53](https://github.com/jan-david-fischbach/treax/issues/53) [6.2] | ⬜ |
 | `util.py`, `_core.py:1129-1322` PhysicsArray | `core/_physicsarray.py` | [#54](https://github.com/jan-david-fischbach/treax/issues/54) [6.3] | ⬜ |
 | `_operators.py:72-1300` | `core/_operators.py` | [#55](https://github.com/jan-david-fischbach/treax/issues/55) [6.4] | ⬜ |
