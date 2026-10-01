@@ -48,6 +48,13 @@ markers = [
     "oracle: requires the treams package (live comparison instead of golden files)",
     "gpu: requires a GPU backend",
 ]
+# SciPy 1.15 deprecates sph_harm/clpmn; treams (oracle) and the SciPy reference values
+# in the tests call them per element, which emitted ~850k identical warnings per run.
+filterwarnings = [
+    "ignore:`scipy.special.sph_harm` is deprecated:DeprecationWarning",
+    "ignore:`scipy.special.clpmn` is deprecated:DeprecationWarning",
+    "ignore:'where' used without 'out':UserWarning:treams",
+]
 
 [tool.ruff]
 line-length = 88
