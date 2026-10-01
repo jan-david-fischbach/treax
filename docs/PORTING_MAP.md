@@ -55,7 +55,7 @@ Update the status column in the PR that closes the issue.
 | `util.py`, `_core.py:1129-1322` PhysicsArray | `core/_physicsarray.py` | [#54](https://github.com/jan-david-fischbach/treax/issues/54) [6.3] | ✅ (per-axis basis/poltype/modetype/material/lattice/kpar, shared `k0 (K,)`; `@` with treams' pass-through rule, `solve`, `+ - * /`, `inv`, `T`, `conj`, outer indexing by sub-basis/indices; `changepoltype` is an operator, #55) |
 | `_operators.py:72-1300` | `core/_operators.py` | [#55](https://github.com/jan-david-fischbach/treax/issues/55) [6.4] | ✅ (Operator framework, rotate, translate, changepoltype, permute, expand, expandlattice; lattice expansions need concrete `kpar`, lattice and cylindrical `kz`) |
 | `_operators.py:1301-2159` fields | `core/_fields.py` | [#56](https://github.com/jan-david-fischbach/treax/issues/56) [6.5] | ⬜ |
-| `_tmatrix.py` TMatrix, illumination helpers | `core/_tmatrix.py` | [#57](https://github.com/jan-david-fischbach/treax/issues/57) [6.6] | ⬜ |
+| `_tmatrix.py` TMatrix, illumination helpers | `core/_tmatrix.py` | [#57](https://github.com/jan-david-fischbach/treax/issues/57) [6.6] | ✅ (sphere with dispersive `(K,)` materials, cluster, interaction/latticeinteraction solves, xs_ext_avg, xs_sca_avg, cd, chi, db, xs, valid_points; plane_wave, plane_wave_angle, spherical_wave, cylindrical_wave) |
 | `_tmatrix.py` TMatrixC | `core/_tmatrix.py` | [#58](https://github.com/jan-david-fischbach/treax/issues/58) [6.7] | ⬜ |
 | `_smatrix.py` | `core/_smatrix.py` | [#59](https://github.com/jan-david-fischbach/treax/issues/59) [6.8] | ⬜ |
 | `io.py` | `io.py` | [#60](https://github.com/jan-david-fischbach/treax/issues/60) [6.9] | ⬜ |
