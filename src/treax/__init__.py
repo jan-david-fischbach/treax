@@ -11,6 +11,7 @@ import jax
 
 jax.config.update("jax_enable_x64", True)
 
-from treax import special  # noqa: E402
+from treax import misc, special  # noqa: E402
+from treax.core import Lattice, Material, WaveVector  # noqa: E402
 
-__all__ = ["special"]
+__all__ = ["Lattice", "Material", "WaveVector", "misc", "special"]
