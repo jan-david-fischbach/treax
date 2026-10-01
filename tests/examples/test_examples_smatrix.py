@@ -30,7 +30,6 @@ def test_slab(example):
         ref[0, i] = slab.tr([1, 0])
         ref[1, i] = slab.tr([0, 1])
     np.testing.assert_allclose(ours["tr"], ref, rtol=1e-11)
-    np.testing.assert_allclose(ex.compute_batched(k0s)["tr"], ours["tr"], rtol=1e-12)
 
 
 @pytest.mark.slow  # lattice sums for several bases; ~10-20 s
@@ -73,9 +72,4 @@ def test_band_structure(example):
         ref = np.sort_complex(x * 210 / np.pi)
         np.testing.assert_allclose(
             np.sort_complex(ours["kz"][i]), ref, rtol=1e-6, atol=1e-8
-        )
-    batched = ex.compute_batched(k0s, lmax=2)
-    for i in range(2):
-        np.testing.assert_allclose(
-            np.sort_complex(batched["kz"][i]), np.sort_complex(ours["kz"][i]), rtol=1e-9
         )

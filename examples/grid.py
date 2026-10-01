@@ -4,7 +4,7 @@ treax version of treams' ``docs/examples/grid.py``.
 """
 
 import numpy as np
-from _common import grid_plane, lattice_field, sw_at
+from _common import grid_plane, lattice_field, sw_local
 
 import treax
 
@@ -24,7 +24,9 @@ def compute(k0=2 * np.pi / 700, lmax=3, pitch=300, npts=31):
     sca = array @ inc.expand(array.basis)
     grid = grid_plane(150, 150, npts, npts)
     valid = np.asarray(array.valid_points(grid, RADII))
-    return dict(ez=np.real(lattice_field(inc, sca, grid, valid, 2, sw_at)))
+    ez = np.full(grid.shape[:-1], np.nan)
+    ez[valid] = np.real(lattice_field(inc, sca, grid[valid], sw_local, 2))
+    return dict(ez=ez)
 
 
 if __name__ == "__main__":

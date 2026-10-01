@@ -220,8 +220,10 @@ def translate_periodic(ks, kpar, a, rs, out, in_=None, rsin=None, eta=0) -> jnp.
     for pairs with equal ``kz`` and polarization, times ``exp(-i kz dz)``.
 
     Args:
-        ks: Wave number, or one per polarization ``(2,)``.
-        kpar: Bloch wave number (1d) or vector ``(2,)`` (2d).
+        ks: Wave number, or one per polarization ``(2,)``; a ``(K, 1)`` or
+            ``(K, 2)`` array evaluates all wave numbers in one call.
+        kpar: Bloch wave number (1d) or vector ``(2,)`` (2d); with batched ``ks``
+            also one per wave number, ``(K,)`` or ``(K, 2)``.
         a: Lattice constant (1d) or lattice vectors ``(2, 2)`` (2d).
         rs: Positions ``(n_pos, 3)`` of the destination modes' origins.
         out: Static destination modes ``([pos,] kz, m, pol)``.
@@ -246,21 +248,43 @@ def translate_periodic(ks, kpar, a, rs, out, in_=None, rsin=None, eta=0) -> jnp.
         in_ = (np.zeros_like(in_[0], int), *in_)
     rsin = rs if rsin is None else rsin
     modes = -out[2][:, None] + in_[2]
-    ks = jnp.reshape(jnp.asarray(ks), (-1,))
-    kin = ks[in_[3]] if ks.shape[0] == 2 else jnp.broadcast_to(ks[0], in_[3].shape)
-    krhos = jnp.sqrt((kin * kin - out[1][:, None] * in_[1]).astype(complex))
-    krhos = jnp.where(jnp.imag(krhos) < 0, -krhos, krhos)
+    ks = jnp.asarray(ks)
+    batched = ks.ndim == 2  # (K, 1|2): one lattice sum call for all wave numbers
+    ks = ks if batched else jnp.reshape(ks, (1, -1))
+    if ks.shape[-1] == 2:
+        kin = ks[:, in_[3]]
+    else:
+        kin = jnp.broadcast_to(ks[:, :1], (ks.shape[0], in_[3].size))
+    krhos = jnp.sqrt((kin[:, None, :] ** 2 - out[1][:, None] * in_[1]).astype(complex))
+    krhos = jnp.where(jnp.imag(krhos) < 0, -krhos, krhos)  # (K, n_out, n_in)
     compute = (out[1][:, None] == in_[1]) & (out[3][:, None] == in_[3])
     rs = jnp.atleast_2d(jnp.asarray(rs, float))
     rsin = jnp.atleast_2d(jnp.asarray(rsin, float))
     rsdiff = -rs[out[0], None, :] + rsin[in_[0], :]  # (n_out, n_in, 3)
-    kpar = np.asarray(kpar)
+    kpar = np.asarray(kpar, float)
     ci = np.nonzero(compute)
-    if kpar.ndim == 0 or kpar.shape[-1] == 1:
-        dlms = lattice.lsumcw1d_shift(
-            modes[ci], krhos[ci], float(np.ravel(kpar)[0]), a, rsdiff[ci][:, :2], eta
-        )
+    one_d = np.ndim(a) == 0
+    if kpar.ndim > (0 if one_d else 1):  # one kpar per wave number
+        kpar = kpar.reshape(kpar.shape[:1] + (1,) + kpar.shape[1:])
+    # the sums depend on the pair only through (k_rho, shift): evaluate the order
+    # table once per group (kz, pol, origins) and gather the order differences
+    keys = np.stack([in_[1][ci[1]], in_[3][ci[1]], out[0][ci[0]], in_[0][ci[1]]], -1)
+    _, first, group = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+    gi, gj = ci[0][first], ci[1][first]
+    kr = krhos[:, gi, gj]  # (K, G)
+    shift = rsdiff[gi, gj, :2]  # (G, 2)
+    diffs = modes[ci]
+    lmax = lattice._lsum._lmax_bucket(int(np.abs(diffs).max()) if diffs.size else 0)
+    if one_d:
+        kp = kpar if kpar.ndim else float(kpar)
+        table = lattice.lsumcw1d_shift_table(lmax, kr, kp, a, shift, eta)
     else:
-        dlms = lattice.lsumcw2d(modes[ci], krhos[ci], kpar, a, rsdiff[ci][:, :2], eta)
-    res = jnp.zeros(compute.shape, complex).at[ci].set(dlms)
-    return res * jnp.exp(-1j * in_[1] * rsdiff[:, :, 2])
+        table = lattice.lsumcw2d_table(lmax, kr, kpar, a, shift, eta)
+    dlms = table[:, group.ravel(), diffs + lmax]  # (K, npairs)
+    res = (
+        jnp.zeros((ks.shape[0], *compute.shape), complex)
+        .at[(slice(None), *ci)]
+        .set(dlms)
+    )
+    res = res * jnp.exp(-1j * in_[1] * rsdiff[:, :, 2])
+    return res if batched else res[0]

@@ -4,7 +4,7 @@ treax version of treams' ``docs/examples/grating_tmatrixc.py``.
 """
 
 import numpy as np
-from _common import grid_plane, lattice_field
+from _common import cw_local, grid_plane, lattice_field
 
 import treax
 
@@ -32,11 +32,9 @@ def compute(k0=2 * np.pi / 700, lmax=3, pitch=300, kz=0.005, npts=16):
     sca = cluster @ inc.expand(cluster.basis)
     grid = grid_plane(150, 150, npts, npts, "yz")
     valid = np.asarray(cluster.valid_points(grid, RADII))
-
-    def basis_at(r):
-        return treax.CylindricalWaveBasis.default(kzs, 1, positions=[r])
-
-    return dict(ex=np.real(lattice_field(inc, sca, grid, valid, 0, basis_at)))
+    ex = np.full(grid.shape[:-1], np.nan)
+    ex[valid] = np.real(lattice_field(inc, sca, grid[valid], cw_local(kzs), 0))
+    return dict(ex=ex)
 
 
 if __name__ == "__main__":

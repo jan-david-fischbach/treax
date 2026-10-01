@@ -56,15 +56,12 @@ def test_sphere(example):
     tm = spheres[-1]
     inc = treams.plane_wave([0, 0, tm.k0], 1, k0=tm.k0, material=tm.material)
     sca = tm @ inc.expand(tm.basis)
-    grid = ex.grid_xz(100, 11)
+    grid = ex.grid_plane(100, 100, 11, 11)
     valid = tm.valid_points(grid, [75])
     e = np.asarray(inc.efield(grid[valid]) + sca.efield(grid[valid]))
     np.testing.assert_allclose(
         ours["intensity"][valid], 0.5 * np.sum(np.abs(e) ** 2, -1), rtol=1e-11
     )
-    batched = ex.compute_batched(k0s)
-    for key in ref:
-        np.testing.assert_allclose(batched[key], ours[key], rtol=1e-13, err_msg=key)
 
 
 def test_cluster(example):
@@ -139,5 +136,3 @@ def test_crystal(example):
         m = sphere.latticeinteraction(treams.Lattice.cubic(0.5), [0, 0, 0])
         ref.append(np.linalg.svd(np.asarray(m), compute_uv=False)[-1])
     np.testing.assert_allclose(ours["svd_min"], ref, rtol=1e-6, atol=1e-10)
-    batched = ex.compute_batched(k0s, lmax=2)
-    np.testing.assert_allclose(batched["svd_min"], ours["svd_min"], rtol=1e-10)

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import inspect
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -615,19 +614,6 @@ def expand(
 # ----------------------------------------------------------------- expandlattice
 
 
-def _per_k(fn, *args):
-    """Evaluate ``fn`` for each entry of the leading K axis of ``args``.
-
-    The periodic kernels pick their lattice truncation on the host from concrete wave
-    numbers (ADR-005), so concrete inputs are looped over; traced ones use ``vmap``
-    (with the fallback truncation).
-    """
-    if all(is_concrete(a) for a in args):
-        n = args[0].shape[0]
-        return jnp.stack([fn(*(a[i] for a in args)) for i in range(n)])
-    return jax.vmap(fn)(*args)
-
-
 def _ks_rows(material, k0):
     """Wave numbers ``(K, 2)``, reduced to ``(K, 1)`` for concrete achiral media."""
     ks = jnp.atleast_2d(material.ks(k0))
@@ -637,14 +623,21 @@ def _ks_rows(material, k0):
 
 
 def _kpar_list(kpar):
-    try:
+    """Components of ``kpar`` (tuple, list, WaveVector or array; may be ``(K,)``)."""
+    if kpar is None:
+        return [np.nan] * 3
+    if isinstance(kpar, tuple | list | WaveVector):
         return list(kpar)
-    except TypeError:
-        return [np.nan] * 3 if kpar is None else [kpar]
+    arr = np.asarray(kpar)
+    if arr.ndim == 0:
+        return [kpar]
+    if arr.ndim == 1:
+        return list(arr)
+    return [arr[..., i] for i in range(arr.shape[-1])]  # (K, d): components per K
 
 
 def _isnan(x) -> bool:
-    return bool(np.isnan(np.asarray(x)))
+    return bool(np.all(np.isnan(np.asarray(x))))
 
 
 def _modes_with_kz(basis):
@@ -676,7 +669,7 @@ def _swl_expand(basis, to_basis, eta, k0, kpar, lattice, material, poltype, wher
             basis.positions, poltype=poltype, eta=eta,
         )  # fmt: skip
 
-    res = _per_k(one, _ks_rows(material, k0))
+    res = one(_ks_rows(material, k0))  # all wave numbers in one lattice sum call
     return PhysicsArray(
         _masked(res, where), k0, (to_basis, basis), poltype, ("regular", "singular"),
         material=material, lattice=lattice, kpar=kpar,
@@ -751,7 +744,7 @@ def _cwl_expand(basis, to_basis, eta, k0, kpar, lattice, material, where):
             eta=eta,
         )  # fmt: skip
 
-    res = _per_k(one, _ks_rows(material, k0))
+    res = one(_ks_rows(material, k0))  # all wave numbers in one lattice sum call
     for b in (to_basis, basis):
         if b.kpar is not None:
             kpar = kpar & b.kpar

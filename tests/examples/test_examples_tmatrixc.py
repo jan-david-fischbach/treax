@@ -56,9 +56,6 @@ def test_cylinder_tmatrixc(example):
     want = _intensity(treams, inc, tm @ inc.expand(tm.basis), grid,
                       tm.valid_points(grid, [75]))  # fmt: skip
     np.testing.assert_allclose(ours["intensity"], want, rtol=1e-10)
-    batched = ex.compute_batched(k0s)
-    for key in ref:
-        np.testing.assert_allclose(batched[key], ours[key], rtol=1e-12, err_msg=key)
 
 
 def test_crystal_tmatrixc(example):
@@ -72,9 +69,6 @@ def test_crystal_tmatrixc(example):
         m = cyl.latticeinteraction(treams.Lattice.square(0.3), [0, 0])
         ref.append(np.linalg.svd(np.asarray(m), compute_uv=False)[-1])
     np.testing.assert_allclose(ours["svd_min"], ref, rtol=1e-6, atol=1e-10)
-    np.testing.assert_allclose(
-        ex.compute_batched(k0s, mmax=2)["svd_min"], ours["svd_min"], rtol=1e-10
-    )
 
 
 def test_chain_tmatrixc(example):

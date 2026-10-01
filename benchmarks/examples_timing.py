@@ -1,95 +1,50 @@
-"""Timings of the spectrum examples (#63): treams loop vs treax loop vs treax K-batched.
+"""Timings of the examples (#63): treax on the current JAX platform, one process each.
 
-Run: ``JAX_PLATFORMS=cpu uv run --extra oracle python benchmarks/examples_timing.py``.
-Each treax variant is run twice; the first (cold: tracing + compilation, or a hit of
-the persistent cache) and the second (warm) time are reported.
+Run on CPU: ``JAX_PLATFORMS=cpu uv run python benchmarks/examples_timing.py [names]``,
+on GPU: ``JAX_PLATFORMS=cuda uv run --extra cuda python benchmarks/examples_timing.py``.
+For each example a fresh Python process imports it and calls ``compute()`` twice:
+"first" is the first call (tracing, lowering and loading from the persistent
+compilation cache, which earlier runs populated), "warm" the second call. The treams
+reference times are measured separately (docs/benchmarks/e7.2.md).
 """
 
-import importlib.util
-import pathlib
+import json
+import subprocess
 import sys
-import time
-import warnings
 
-import numpy as np
-
-warnings.filterwarnings("ignore")
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "examples"
-sys.path.insert(0, str(ROOT))
-
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / f"{name}.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def timed(f, *args, **kw):
-    t = time.perf_counter()
-    f(*args, **kw)
-    return time.perf_counter() - t
-
-
-def treams_sphere(k0s):
-    import treams
-
-    mats = [treams.Material(16 + 0.5j), treams.Material()]
-    for k0 in k0s:
-        tm = treams.TMatrix.sphere(4, k0, 75, mats)
-        _ = tm.xs_sca_avg, tm.xs_ext_avg
-
-
-def treams_cylinder(k0s):
-    import treams
-
-    mats = [treams.Material(16 + 0.5j), treams.Material()]
-    for k0 in k0s:
-        tm = treams.TMatrixC.cylinder([0], 4, k0, 75, mats)
-        _ = tm.xw_sca_avg, tm.xw_ext_avg
-
-
-def treams_crystal(k0s):
-    import treams
-
-    mats = [treams.Material(12.4), treams.Material()]
-    for k0 in k0s:
-        s = treams.TMatrix.sphere(3, k0, 0.2, mats)
-        np.linalg.svd(s.latticeinteraction(treams.Lattice.cubic(0.5), [0, 0, 0]))
-
-
-def treams_slab(k0s):
-    import treams
-
-    mats = [(), (12.4 + 1j, 1 + 0.1j, 0.5 + 0.05j), (2, 2)]
-    for k0 in k0s:
-        pwb = treams.PlaneWaveBasisByComp.default([0, 0.5 * k0])
-        slab = treams.SMatrices.slab(50, pwb, k0, mats)
-        slab.tr([1, 0]), slab.tr([0, 1])
-
-
-CASES = [
-    ("sphere", 2 * np.pi * np.linspace(1 / 700, 1 / 300, 200), treams_sphere, {}),
-    ("cylinder_tmatrixc", 2 * np.pi * np.linspace(1 / 6000, 1 / 300, 200),
-     treams_cylinder, {}),
-    ("crystal", 2 * np.pi * np.linspace(0.01, 1, 200), treams_crystal, {}),
-    ("slab", 2 * np.pi * np.linspace(1 / 1000, 1 / 300, 50), treams_slab, {}),
+NAMES = [
+    "sphere", "cluster", "chain", "grid", "crystal", "slab", "array_spheres",
+    "band_structure", "cylinder_tmatrixc", "cluster_tmatrixc", "chain_tmatrixc",
+    "grating_tmatrixc", "crystal_tmatrixc", "array_spheres_tmatrixc",
 ]  # fmt: skip
+
+CHILD = """
+import json, sys, time, warnings
+warnings.filterwarnings("ignore")
+sys.path.insert(0, "examples")
+t = time.perf_counter()
+import importlib
+m = importlib.import_module(sys.argv[1])
+imp = time.perf_counter() - t
+ts = []
+for _ in range(2):
+    t = time.perf_counter()
+    m.compute()
+    ts.append(time.perf_counter() - t)
+print(json.dumps(dict(name=sys.argv[1], imp=imp, first=ts[0], warm=ts[1])))
+"""
 
 
 def main():
-    print("| example | K | treams loop [s] | treax loop cold/warm [s] "
-          "| treax batched cold/warm [s] |")  # fmt: skip
-    print("|---|---|---|---|---|")
-    for name, k0s, ref, kw in CASES:
-        ex = load(name)
-        t_ref = timed(ref, k0s)
-        loop_kw = {"npts": 3} if name in ("sphere", "cylinder_tmatrixc") else {}
-        t_loop = [timed(ex.compute, k0s, **loop_kw, **kw) for _ in range(2)]
-        t_bat = [timed(ex.compute_batched, k0s, **kw) for _ in range(2)]
-        loop = f"{t_loop[0]:.2f} / {t_loop[1]:.2f}"
-        bat = f"{t_bat[0]:.2f} / {t_bat[1]:.2f}"
-        print(f"| {name} | {len(k0s)} | {t_ref:.2f} | {loop} | {bat} |", flush=True)
+    names = sys.argv[1:] or NAMES
+    print("| example | import [s] | first call [s] | warm [s] |")
+    print("|---|---|---|---|")
+    for name in names:
+        out = subprocess.run([sys.executable, "-c", CHILD, name], capture_output=True,
+                             text=True, check=True).stdout  # fmt: skip
+        r = json.loads(out.strip().splitlines()[-1])
+        print(f"| {name} | {r['imp']:.2f} | {r['first']:.2f} | {r['warm']:.2f} |",
+              flush=True)  # fmt: skip
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from the lattice expansion of the spherical one.
 """
 
 import numpy as np
-from _common import grid_plane, lattice_field, sw_at
+from _common import grid_plane, lattice_field, sw_local
 
 import treax
 
@@ -36,8 +36,7 @@ def compute(k0=2 * np.pi / 700, lmax=3, pitch=300, kz=0.005, npts=(61, 31)):
     ez[outside] = e[..., 2]
     between = ~outside & np.asarray(chain.valid_points(grid, RADII))
     sca = chain @ inc.expand(chain.basis)
-    inner = lattice_field(inc, sca, grid, between, 2, sw_at)
-    ez[between] = inner[between]
+    ez[between] = lattice_field(inc, sca, grid[between], sw_local, 2)
     return dict(ez=ez)
 
 
