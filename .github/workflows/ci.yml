@@ -63,7 +63,7 @@ jobs:
       # py3.13 installs treams, so its run includes the `oracle` tests (live
       # comparison); on the other versions they auto-skip (golden data only).
       - run: >-
-          uv sync --locked --extra test
+          uv sync --locked --extra test --extra io
           ${{ matrix.python == '3.13' && '--extra oracle' || '' }}
       # loadfile: a module's tests stay on one worker, so its kernels are traced and
       # compiled once instead of once per worker
