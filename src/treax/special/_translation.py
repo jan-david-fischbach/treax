@@ -259,8 +259,13 @@ def _elementwise(lam, mu, l, m, kr, theta, phi, kind, regular):  # noqa: E741
     c = _coeffs(lam, mu, l, m, pmax, kind)  # (*shape, P)
     d = m - mu
     dd = np.clip(d, -pmax, pmax) + pmax
+    # the dynamic tables depend on kr and theta only: evaluate them on their own
+    # broadcast shape (not per element of the mode grid, #119), then broadcast
+    dshape = np.broadcast_shapes(args[0].shape, args[1].shape)
+    kr0, theta0 = (jnp.broadcast_to(a, dshape) for a in args[:2])
+    w = _dynamic(pmax, kr0, theta0, regular)  # (*dshape, P, D)
+    w = jnp.broadcast_to(w, shape + w.shape[-2:])
     kr, theta, phi = (jnp.broadcast_to(a, shape) for a in args)
-    w = _dynamic(pmax, kr, theta, regular)  # (*shape, P, D)
     wg = jnp.take_along_axis(w, jnp.asarray(dd)[..., None, None], axis=-1)[..., 0]
     out = jnp.sum(wg * jnp.asarray(c), axis=-1)
     phi = phi.astype(jnp.result_type(phi.dtype, float))
@@ -369,11 +374,15 @@ def _vcw_elementwise(kz1, mu, kz2, m, krr, phi, z, regular):
     shape = np.broadcast_shapes(mu.shape, m.shape, *(a.shape for a in args))
     d = np.broadcast_to(m - mu, shape)
     dmax = int(np.abs(d).max(initial=0))
-    kz1, kz2, krr, phi, z = (jnp.broadcast_to(a, shape) for a in args)
+    # the order table depends on krr only: evaluate it on krr's own shape (not per
+    # element of the mode grid, #119) and broadcast it for the gather
+    krr0 = args[2]
     if regular:
-        t = jv_table(dmax, krr.astype(jnp.result_type(krr.dtype, float)))
+        t = jv_table(dmax, krr0.astype(jnp.result_type(krr0.dtype, float)))
     else:
-        t = hankel1_table(dmax, krr.astype(jnp.result_type(krr.dtype, complex)))
+        t = hankel1_table(dmax, krr0.astype(jnp.result_type(krr0.dtype, complex)))
+    kz1, kz2, krr, phi, z = (jnp.broadcast_to(a, shape) for a in args)
+    t = jnp.broadcast_to(t, shape + t.shape[-1:])
     g = jnp.take_along_axis(t, jnp.asarray(d + dmax)[..., None], -1)[..., 0]
     val = g * jnp.exp(1j * (d * phi + kz1 * z))
     return jnp.where(kz1 == kz2, val, jnp.zeros((), val.dtype))
