@@ -78,7 +78,9 @@ def _line_points(a, r, i):
     edg = jnp.broadcast_to(jnp.stack([aa * i, -aa * (i + 1)]), r.shape + (2,))
     pos = jnp.where(edge[..., None], edg, gen)
     rr = jnp.where(edge, jnp.abs(r), r)
-    w = jnp.where(edge[..., None], 1.0, jnp.array([1.0, 0.0 if i == 0 else 1.0]))
+    w = jnp.where(
+        edge[..., None], 1.0, jnp.stack([jnp.ones(()), jnp.where(i == 0, 0.0, 1.0)])
+    )
     return pos, rr, w
 
 
@@ -105,6 +107,78 @@ def _line(lmax, k, kpar, a, r, i, cyl):
 
 @functools.partial(jax.jit, static_argnums=(0, 1, 2))
 def _run(variant, lmax, i, k, kpar, a, r):
+    return _shell(variant, lmax, i, k, kpar, a, r)
+
+
+_PLANE = {"sw3d": (3, 3), "sw2d_shift": (2, 3), "sw2d": (2, 2), "cw2d": (2, 2)}
+
+
+def _sw2d_fn(lmax, k, coord, valid):
+    rho, phi, _ = _safe_polar(coord, valid)
+    h = spherical_hankel1_table(lmax, k[..., None] * rho)
+    return h[..., None] * sph_harm_table(lmax, phi, np.pi / 2)
+
+
+_PLANE_FN = {"sw3d": _f_sw3d, "sw2d_shift": _f_sw3d, "sw2d": _sw2d_fn, "cw2d": _f_cw2d}
+_BLOCK = 2048
+
+
+@functools.partial(jax.jit, static_argnums=(0, 1, 2))
+def _run_shells(variant, lmax, n, k, kpar, a, r):
+    """Shells ``0 .. n - 1`` at once: ``(..., n, *modes)``.
+
+    1d lattices map the per-shell body over a traced shell index; 2d and 3d lattices
+    evaluate all points of the cube ``[-(n-1), n-1]^d`` in blocks and add each point to
+    its shell ``max |n_j|``.
+    """
+    if variant not in _PLANE:
+
+        def one(i):
+            return _shell(variant, lmax, i, k, kpar, a, r)
+
+        out = jax.lax.map(one, jnp.arange(n), batch_size=256)
+        return jnp.moveaxis(out, 0, k.ndim)
+    dim, rdim = _PLANE[variant]
+    fn = _PLANE_FN[variant]
+    pts = np.array(list(np.ndindex(*(2 * n - 1,) * dim)), np.int64) - (n - 1)
+    shell = np.abs(pts).max(-1)
+    pad = (-len(pts)) % _BLOCK
+    pts = np.concatenate([pts, np.zeros((pad, dim), np.int64)])
+    shell = np.concatenate([shell, np.full(pad, n)])  # padding goes to a dropped shell
+    blocks = (jnp.asarray(pts.reshape(-1, _BLOCK, dim), float),
+              jnp.asarray(shell.reshape(-1, _BLOCK)))  # fmt: skip
+
+    def body(acc, blk):
+        ip, sh = blk
+        rv = ip @ a
+        rv3 = jnp.pad(rv, ((0, 0), (0, rdim - dim))) if rdim > dim else rv
+        coord = -r[..., None, :] - rv3
+        valid = jnp.any(coord != 0, -1)
+        phase = jnp.exp(1j * jnp.sum(kpar[..., None, :] * rv, -1))
+        t = fn(lmax, k, coord, valid)
+        nm = t.ndim - valid.ndim
+        w = jnp.where(valid, phase, 0)
+        contrib = t * w.reshape(w.shape + (1,) * nm)
+        return acc.at[(..., sh) + (slice(None),) * nm].add(contrib), None
+
+    probe = jax.eval_shape(
+        functools.partial(fn, lmax), k, jnp.ones(k.shape + (1, rdim)),
+        jnp.ones(k.shape + (1,), bool),
+    )  # fmt: skip
+    modes = probe.shape[k.ndim + 1 :]
+    acc = jnp.zeros(k.shape + (n + 1, *modes), complex)
+    acc, _ = jax.lax.scan(body, acc, blocks)
+    out = jax.lax.slice_in_dim(acc, 0, n, axis=k.ndim)
+    if variant == "sw2d":
+        ls, ms = R._sw_modes(lmax)
+        out = jnp.where((ls + ms) % 2 == 1, 0, out)
+    zero = jnp.all(r == 0, -1)
+    first = jnp.arange(n) == 0
+    mask = zero[..., None] & first
+    return jnp.where(mask.reshape(mask.shape + (1,) * len(modes)), 0, out)
+
+
+def _shell(variant, lmax, i, k, kpar, a, r):
     if variant in ("sw3d", "sw2d_shift"):
         dim = 3 if variant == "sw3d" else 2
         s = _plane(lmax, k, kpar, a, r, i, dim, _f_sw3d, 3)
@@ -131,7 +205,7 @@ def _run(variant, lmax, i, k, kpar, a, r):
         z = jnp.stack([a * i, -a * i])  # lattice along z
         pts = jnp.stack([jnp.zeros(2), jnp.zeros(2), z], -1)
         coord = -r[..., None, :] - pts
-        valid = jnp.any(coord != 0, -1) & jnp.array([True, i != 0])
+        valid = jnp.any(coord != 0, -1) & jnp.stack([jnp.bool_(True), i != 0])
         phase = jnp.exp(1j * kpar[..., None] * z)
         s3 = _shell_sum(_f_sw3d(lmax, k, coord, valid), valid, phase)
         return jnp.where(onaxis[..., None, None], s1, s3)
@@ -141,7 +215,7 @@ def _run(variant, lmax, i, k, kpar, a, r):
         x = jnp.stack([a * i, -a * i])
         pts = jnp.stack([x, jnp.zeros(2)], -1)
         coord = -r[..., None, :] - pts
-        valid = jnp.any(coord != 0, -1) & jnp.array([True, i != 0])
+        valid = jnp.any(coord != 0, -1) & jnp.stack([jnp.bool_(True), i != 0])
         phase = jnp.exp(1j * kpar[..., None] * x)
         s2 = _shell_sum(_f_cw2d(lmax, k, coord, valid), valid, phase)
         return jnp.where(online[..., None], s1, s2)
@@ -161,9 +235,10 @@ _DIMS = {
 
 def _table(variant):
     def dsum_table(lmax, k, kpar, a, r, i):
-        i = int(i)
-        if i < 0:
-            raise ValueError(f"the shell index must be >= 0, got {i}")
+        shells = np.asarray(i)
+        if shells.ndim > 1 or np.any(shells < 0) or np.any(shells != np.round(shells)):
+            raise ValueError(f"the shell index must be an int >= 0 or 1d, got {i}")
+        i = int(i) if shells.ndim == 0 else shells.astype(int)
         k = jnp.asarray(k)
         k = k.astype(jnp.result_type(k.dtype, complex))
         if variant in ("sw1d", "cw1d"):
@@ -178,13 +253,19 @@ def _table(variant):
             dim, rdim = _DIMS[variant]
             a = R._lattice(a, dim)
             k, _, (kpar, r) = R._batch(k, k, R._vec(kpar, dim), R._vec(r, rdim))
-        return _run(variant, lmax, i, k, kpar, a, r)
+        if np.ndim(i) == 0:
+            return _run(variant, lmax, i, k, kpar, a, r)
+        n = int(i.max()) + 1 if i.size else 0
+        out = _run_shells(variant, lmax, n, k, kpar, a, r)
+        return jnp.take(out, jnp.asarray(i), axis=k.ndim)
 
     dsum_table.__name__ = f"dsum{variant}_table"
     dsum_table.__doc__ = f"""Direct sum over shell ``i``, all modes (``dsum{variant}``).
 
     Port of ``dsum{variant}`` (``treams/lattice/_dsum.pyx``). ``i`` is a static
-    shell index; the other arguments and the output layout are as for
+    shell index, or a 1d array of them: then all shells up to ``max(i)`` are
+    evaluated at once and the result has a shell axis after the batch axes,
+    ``(..., len(i), *modes)``. The other arguments and the output layout are as for
     :func:`lsum{variant}_table`. Exactly 0 for ``r = 0``, ``i = 0`` (as treams).
     """
     return dsum_table
