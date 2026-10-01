@@ -14,10 +14,8 @@ jax 0.11.2. Kernel benchmarks: [e4.7](benchmarks/e4.7.md) (lattice sums),
    batched form is 3-190x faster on CPU ([e7.2](benchmarks/e7.2.md)).
 2. **Put the computation inside `jax.jit`.** Eager treax code dispatches many small
    operations. Inside one `jit` the whole pipeline (T-matrices, solves, cross sections,
-   fields) is one program. Exception: the lattice expansions (`expandlattice`,
-   `latticeinteraction`, `TMatrixC.from_array`, `SMatrices.from_array`) need a
-   concrete `kpar` and lattice (#131); call them outside `jit` and pass their results
-   in, or keep `k0` concrete.
+   fields) is one program, including the lattice expansions. Under `jit` the lattice
+   sums cannot choose their truncation from the values, so pass `nshells` (item 7).
 3. **Enable the persistent compilation cache** so that later runs skip compilation:
 
    ```python
@@ -35,6 +33,34 @@ jax 0.11.2. Kernel benchmarks: [e4.7](benchmarks/e4.7.md) (lattice sums),
 6. **Bound memory with `treax.map_k`**: `treax.map_k(f, k0, *args, batch_size=B)`
    evaluates a K-batched `f` in chunks of `B` wave numbers (a Python loop eagerly, a
    `lax.map` under `jit`; differentiable) and concatenates the results.
+7. **Fix the lattice sum truncation for traced sweeps and optimisations.** With
+   concrete inputs a host pre-pass picks the number of lattice shells per call
+   (ADR-005). With traced `k0`, `kpar`, lattice vectors, positions or cylindrical `kz`
+   (inside `jit`, `grad`, `vmap`) it falls back to treams' fixed cap (199/19/9 shells
+   in 1d/2d/3d), which costs compile time and memory. Instead, estimate the counts once
+   on a representative example and pass them as `nshells=(n_real, n_rec)` to
+   `latticeinteraction`, `expandlattice`, `TMatrixC.from_array` (or the
+   `*_periodic` kernels):
+
+   ```python
+   def solve(pitch, kx, nshells=None):
+       lattice = treax.Lattice.square(pitch)
+       return tm.latticeinteraction.solve(lattice, jnp.stack([kx, 0.0]), nshells=nshells)
+
+
+   # extremes of the sweep, concrete and outside jit (the sums are skipped: cheap)
+   nshells = treax.lattice.estimate_nshells(
+       lambda: [solve(p, kx) for p in (450.0, 550.0) for kx in (0.0, 0.004)]
+   )
+   grad = jax.jit(jax.grad(lambda p, kx: loss(solve(p, kx, nshells)), (0, 1)))
+   ```
+
+   The counts must cover the whole range: evaluate the largest `k0` and `|kpar|`, the
+   extreme lattices and the largest distances between the origins, and add a margin
+   if in doubt. All calls with the same `nshells` share one compiled program. For a
+   traced lattice, also keep the diffraction orders fixed:
+   `PlaneWaveBasisByComp.diffr_orders(kpar, lattice, orders=...)` (or
+   `CylindricalWaveBasis.diffr_orders(..., nkz=...)`).
 
 ## Memory model
 

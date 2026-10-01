@@ -144,11 +144,8 @@ def _rec_nshells(dim, lmax, k, kpar, a, eta, tol=R.TOL):
 
 def _nshells(nshells, dim, lmax, k, kpar, a, eta):
     if nshells is None:
-        return _rec_nshells(dim, lmax, k, kpar, a, eta)
-    nshells = int(nshells)
-    if nshells < 0:
-        raise ValueError(f"nshells must be >= 0, got {nshells}")
-    return nshells
+        return R._record("rec", _rec_nshells(dim, lmax, k, kpar, a, eta))
+    return R._record("rec", R._check_nshells(nshells))
 
 
 # ---------------------------------------------------------------- summation

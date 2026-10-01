@@ -8,6 +8,7 @@ signatures (``kz`` values and polarizations broadcast, for example with a leadin
 
 import math
 
+import jax
 import numpy as np
 from jax import numpy as jnp
 from jax.typing import ArrayLike
@@ -211,7 +212,26 @@ def to_sw(
     return jnp.where(m == mu, val, 0j)
 
 
-def translate_periodic(ks, kpar, a, rs, out, in_=None, rsin=None, eta=0) -> jnp.ndarray:
+def _host_or_traced(x):
+    """Host NumPy for concrete mode columns, else the (traced) JAX array."""
+    try:
+        return np.asarray(x)
+    except (jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError):
+        return jnp.asarray(x)
+
+
+def _modes4(modes, name):
+    modes = tuple(_host_or_traced(v) for v in modes)
+    if len(modes) not in (3, 4):
+        raise ValueError(f"invalid length of {name} modes {len(modes)}, must be 3 or 4")
+    if len(modes) == 3:
+        modes = (np.zeros(np.shape(modes[1])[-1:], int), *modes)
+    return modes
+
+
+def translate_periodic(
+    ks, kpar, a, rs, out, in_=None, rsin=None, eta=0, *, nshells=None
+) -> jnp.ndarray:
     """Translation of cylindrical waves in a 1d or 2d periodic arrangement.
 
     Port of ``treams.cw.translate_periodic`` (``cw.pyx:622-696``): the lattice sums
@@ -226,26 +246,26 @@ def translate_periodic(ks, kpar, a, rs, out, in_=None, rsin=None, eta=0) -> jnp.
             also one per wave number, ``(K,)`` or ``(K, 2)``.
         a: Lattice constant (1d) or lattice vectors ``(2, 2)`` (2d).
         rs: Positions ``(n_pos, 3)`` of the destination modes' origins.
-        out: Static destination modes ``([pos,] kz, m, pol)``.
-        in_: Static source modes (default ``out``).
+        out: Destination modes ``([pos,] kz, m, pol)``; ``pos``, ``m``, ``pol``
+            static, ``kz`` static or a (traced) array ``(N,)`` or ``(K, N)``.
+        in_: Source modes (default ``out``).
         rsin: Positions of the source modes' origins (default ``rs``).
         eta: Ewald parameter (0: automatic).
+        nshells: Static shell counts ``(n_real, n_rec)`` (or one for both) of the
+            lattice sums; None: host pre-pass, or treams' cap for traced inputs (see
+            :func:`treax.lattice.estimate_nshells`).
+
+    ``kpar``, ``a``, the origins and ``kz`` may be traced. Concrete ``kz`` select the
+    pairs with equal ``kz`` on the host and evaluate one lattice sum per distinct
+    ``(kz, pol, origins)``; traced (or K-dependent) ``kz`` evaluate one per source
+    mode and origin of the destination and mask the pairs with unequal ``kz``.
 
     Returns:
         Complex ``(n_out, n_in)``.
     """
     in_ = out if in_ is None else in_
-    out = tuple(np.asarray(o) for o in out)
-    in_ = tuple(np.asarray(i) for i in in_)
-    for name, modes in (("output", out), ("input", in_)):
-        if len(modes) not in (3, 4):
-            raise ValueError(
-                f"invalid length of {name} modes {len(modes)}, must be 3 or 4"
-            )
-    if len(out) == 3:
-        out = (np.zeros_like(out[0], int), *out)
-    if len(in_) == 3:
-        in_ = (np.zeros_like(in_[0], int), *in_)
+    out, in_ = _modes4(out, "output"), _modes4(in_, "input")
+    host_kz = all(isinstance(m[1], np.ndarray) and m[1].ndim == 1 for m in (out, in_))
     rsin = rs if rsin is None else rsin
     modes = -out[2][:, None] + in_[2]
     ks = jnp.asarray(ks)
@@ -255,36 +275,50 @@ def translate_periodic(ks, kpar, a, rs, out, in_=None, rsin=None, eta=0) -> jnp.
         kin = ks[:, in_[3]]
     else:
         kin = jnp.broadcast_to(ks[:, :1], (ks.shape[0], in_[3].size))
-    krhos = jnp.sqrt((kin[:, None, :] ** 2 - out[1][:, None] * in_[1]).astype(complex))
-    krhos = jnp.where(jnp.imag(krhos) < 0, -krhos, krhos)  # (K, n_out, n_in)
-    compute = (out[1][:, None] == in_[1]) & (out[3][:, None] == in_[3])
     rs = jnp.atleast_2d(jnp.asarray(rs, float))
     rsin = jnp.atleast_2d(jnp.asarray(rsin, float))
     rsdiff = -rs[out[0], None, :] + rsin[in_[0], :]  # (n_out, n_in, 3)
-    kpar = np.asarray(kpar, float)
-    ci = np.nonzero(compute)
+    kpar = jnp.asarray(kpar, float)  # may be traced (#131)
     one_d = np.ndim(a) == 0
     if kpar.ndim > (0 if one_d else 1):  # one kpar per wave number
         kpar = kpar.reshape(kpar.shape[:1] + (1,) + kpar.shape[1:])
-    # the sums depend on the pair only through (k_rho, shift): evaluate the order
-    # table once per group (kz, pol, origins) and gather the order differences
-    keys = np.stack([in_[1][ci[1]], in_[3][ci[1]], out[0][ci[0]], in_[0][ci[1]]], -1)
+    samepol = out[3][:, None] == in_[3]
+    if host_kz:
+        compute = (out[1][:, None] == in_[1]) & samepol
+        ci = np.nonzero(compute)
+        krhos = jnp.sqrt((kin[:, ci[1]] ** 2 - in_[1][ci[1]] ** 2).astype(complex))
+        # the sums depend on the pair only through (k_rho, shift): evaluate the order
+        # table once per group (kz, pol, origins) and gather the order differences
+        keys = np.stack(
+            [in_[1][ci[1]], in_[3][ci[1]], out[0][ci[0]], in_[0][ci[1]]], -1
+        )
+    else:
+        ci = np.nonzero(samepol)
+        kz_in = jnp.atleast_2d(in_[1])  # (1 | K, n_in)
+        krhos = jnp.sqrt((kin**2 - kz_in**2).astype(complex))[:, ci[1]]
+        # kz unknown on the host: one group per source mode and destination origin
+        keys = np.stack([ci[1], out[0][ci[0]]], -1)
+    krhos = jnp.where(jnp.imag(krhos) < 0, -krhos, krhos)  # (K, npairs)
     _, first, group = np.unique(keys, axis=0, return_index=True, return_inverse=True)
-    gi, gj = ci[0][first], ci[1][first]
-    kr = krhos[:, gi, gj]  # (K, G)
-    shift = rsdiff[gi, gj, :2]  # (G, 2)
+    kr = krhos[:, first]  # (K, G)
+    shift = rsdiff[ci[0][first], ci[1][first], :2]  # (G, 2)
     diffs = modes[ci]
     lmax = lattice._lsum._lmax_bucket(int(np.abs(diffs).max()) if diffs.size else 0)
     if one_d:
-        kp = kpar if kpar.ndim else float(kpar)
-        table = lattice.lsumcw1d_shift_table(lmax, kr, kp, a, shift, eta)
+        table = lattice.lsumcw1d_shift_table(
+            lmax, kr, kpar, a, shift, eta, nshells=nshells
+        )
     else:
-        table = lattice.lsumcw2d_table(lmax, kr, kpar, a, shift, eta)
+        table = lattice.lsumcw2d_table(lmax, kr, kpar, a, shift, eta, nshells=nshells)
     dlms = table[:, group.ravel(), diffs + lmax]  # (K, npairs)
+    if not host_kz:
+        kz_out = jnp.atleast_2d(out[1])
+        dlms = jnp.where(kz_out[:, ci[0]] == kz_in[:, ci[1]], dlms, 0)
+    nk = max(ks.shape[0], dlms.shape[0])
     res = (
-        jnp.zeros((ks.shape[0], *compute.shape), complex)
+        jnp.zeros((nk, *samepol.shape), complex)
         .at[(slice(None), *ci)]
-        .set(dlms)
+        .set(jnp.broadcast_to(dlms, (nk, dlms.shape[1])))
     )
-    res = res * jnp.exp(-1j * in_[1] * rsdiff[:, :, 2])
+    res = res * jnp.exp(-1j * jnp.atleast_2d(in_[1])[:, None, :] * rsdiff[:, :, 2])
     return res if batched else res[0]

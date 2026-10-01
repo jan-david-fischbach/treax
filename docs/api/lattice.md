@@ -19,8 +19,13 @@ shift vectors out of the lattice plane/line):
 | `lsumsw(dim, ...)`, `lsumcw(dim, ...)`, `dsumsw`, `dsumcw` | dispatch on the lattice dimension like treams |
 
 `k` may carry a leading `K` axis (and `kpar` one value per wave number); `nshells`
-fixes the truncation (otherwise a host pre-pass picks it for the tolerance 1e-10 from
-concrete inputs).
+fixes the truncation, `(n_real, n_rec)` or one count for both. Otherwise a host pre-pass
+picks it for the tolerance 1e-10 from concrete inputs, and for traced inputs treams'
+fixed cap is used.
+
+## Shell counts for traced computations
+
+::: treax.lattice._lsum.estimate_nshells
 
 ## Geometry and Ewald parameter
 

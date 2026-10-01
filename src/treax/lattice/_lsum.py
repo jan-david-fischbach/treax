@@ -46,18 +46,78 @@ def _table(kind, variant):
     real, rec = _table("real", variant), _table("rec", variant)
 
     def lsum_table(lmax, k, kpar, a, r, eta=0, *, nshells=None):
-        return real(lmax, k, kpar, a, r, eta, nshells=nshells) + rec(
-            lmax, k, kpar, a, r, eta, nshells=nshells
+        n_real, n_rec = split_nshells(nshells)
+        return real(lmax, k, kpar, a, r, eta, nshells=n_real) + rec(
+            lmax, k, kpar, a, r, eta, nshells=n_rec
         )
 
     lsum_table.__name__ = f"lsum{variant}_table"
     lsum_table.__doc__ = f"""Ewald lattice sum ``{variant}``: real + reciprocal part.
 
     ``lsum{variant}`` of treams for all modes: :func:`realsum{variant}_table` +
-    :func:`recsum{variant}_table` (arguments and shape as there; ``nshells`` applies
-    to both parts).
+    :func:`recsum{variant}_table` (arguments and shape as there). ``nshells`` is
+    ``(n_real, n_rec)`` or one count for both parts; None: host pre-pass (see
+    :func:`estimate_nshells` for traced inputs).
     """
     return lsum_table
+
+
+def split_nshells(nshells):
+    """``(n_real, n_rec)`` from None, one shell count or a pair (#131)."""
+    if nshells is None:
+        return None, None
+    if isinstance(nshells, tuple | list):
+        if len(nshells) != 2:
+            raise ValueError(f"nshells must be (n_real, n_rec), got {nshells!r}")
+        return tuple(nshells)
+    return nshells, nshells
+
+
+def estimate_nshells(fn, *args, **kwargs):
+    """Shell counts ``(n_real, n_rec)`` that the lattice sums of ``fn`` would use.
+
+    Calls ``fn(*args, **kwargs)`` with concrete, representative inputs (outside of
+    ``jit``) and records the host pre-pass of every lattice sum it evaluates (the
+    sums themselves are skipped: they return zeros, so this is cheap). The maximum
+    over all sums is returned, rounded up to the ADR-005 buckets. Pass it as
+    ``nshells`` to the traced version of the computation, so that it uses a
+    sufficient truncation instead of treams' fixed cap and compiles once::
+
+        def solve(pitch, kx, nshells=None):
+            lattice = treax.Lattice.square(pitch)
+            return tm.latticeinteraction.solve(lattice, [kx, 0], nshells=nshells)
+
+        nshells = treax.lattice.estimate_nshells(
+            lambda: [solve(p, kx) for p in (450.0, 550.0) for kx in (0.0, 0.004)]
+        )
+        grad = jax.jit(jax.grad(lambda p, kx: loss(solve(p, kx, nshells))))
+
+    The counts must cover the whole parameter range of the traced computation:
+    evaluate the extremes (largest ``k0``, largest ``kpar``, smallest and largest
+    lattice) and add a margin if in doubt. The real-space count grows with the
+    distance of the origins, the reciprocal one with ``k0`` and ``|kpar|``.
+
+    Args:
+        fn: Function that evaluates lattice sums (for example a lattice interaction
+            or a whole simulation) with concrete inputs; not jitted.
+        *args: Arguments of ``fn``.
+        **kwargs: Keyword arguments of ``fn``.
+
+    Returns:
+        ``(n_real, n_rec)``.
+
+    Raises:
+        ValueError: If ``fn`` evaluates no lattice sum.
+    """
+    rec = {}
+    token = _real._RECORD.set(rec)
+    try:
+        fn(*args, **kwargs)
+    finally:
+        _real._RECORD.reset(token)
+    if not rec:
+        raise ValueError("the function evaluated no lattice sum")
+    return rec.get("real", 0), rec.get("rec", 0)
 
 
 def _gather(table, layout, l, m):  # noqa: E741
@@ -182,7 +242,7 @@ DISPATCH = {
     for table in (False, True)
 }
 
-__all__ = sorted([*TABLES, *SCALAR, *DISPATCH])
+__all__ = sorted([*TABLES, *SCALAR, *DISPATCH, "estimate_nshells"])
 
 globals().update(TABLES)
 globals().update(SCALAR)

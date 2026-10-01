@@ -143,3 +143,39 @@ cube `[-N, N]^d`.**
   needed yet; it is to be considered at the end of treax development (tracked on
   #65 [7.4]). Memory grows with the number of modes `M = (lmax + 1)^2`, which the
   shell-block scan (decision 3) bounds.
+
+## Addendum (#131): traced lattice inputs and user shell counts
+
+Decided 2026-10-02 (#131). The fallback to treams' cap for traced inputs is correct, but
+it made gradients with respect to the lattice and `kpar`, and `vmap` over `kpar`, slow
+and memory hungry. The original wording ("if `k` is traced") also became wider: `kpar`,
+the lattice vectors, the origins and cylindrical `kz` may now be traced as well.
+
+1. **Traced inputs.** The lattice dimension comes from the shape of `a`; `kpar`, `a` and
+   the shifts are dynamic arguments of the jitted sum cores (they already were at layer
+   1). The kernels and operators no longer convert them on the host:
+   `sw.translate_periodic`, `cw.translate_periodic`, `expandlattice`,
+   `latticeinteraction`, `TMatrixC.from_array`, `SMatrices.from_array`, `plane_wave`
+   (partial basis) and `Lattice(lattice)` with an unchanged alignment.
+2. **User shell counts.** `nshells` is `(n_real, n_rec)` (or one count for both) in the
+   `lsum*_table` sums, the `*_periodic` kernels, `expandlattice`, `latticeinteraction`
+   and `TMatrixC.from_array`. A given count is used as is, also for concrete inputs.
+3. **Representative-example estimate.** `treax.lattice.estimate_nshells(fn, *args)`
+   runs `fn` with concrete inputs and records the pre-pass of every lattice sum it
+   reaches. The sums are skipped: they return zeros of the right shape from
+   `jax.eval_shape`. It returns the maximum per part, already bucketed. Recording
+   wraps the whole user computation instead of re-deriving the sum arguments
+   (`l_out + l_in`, origin differences, `k_rho` per `kz`, variant). This keeps it exact
+   for every path, including future ones. The user picks the extremes of the
+   parameter range and may add a margin; treax does not check the counts under `jit`.
+4. **Cylindrical `kz`.** Concrete 1-d `kz` keep the host grouping by
+   `(kz, pol, origins)`, so concrete performance is unchanged. Traced or K-dependent `kz`
+   evaluate one sum per source mode and destination origin and mask the pairs with
+   unequal `kz` (`jnp.where`). This costs more sums (about `2 mmax + 1` times for one
+   origin), but `kz` and `kpar` can then be differentiated.
+5. **Gradients.** The spherical summand now uses `theta = arctan2(rho_xy, z)` and
+   `phi = 0` on the z axis. `arccos(z / rho)` and `arctan2(0, 0)` gave `inf * 0 = NaN`
+   for points on the axis, for example the origin of a 2d lattice with an out-of-plane
+   shift, once the lattice is differentiated. Tests:
+   `tests/unit/test_lattice_traced.py` (finite differences, `vmap` against loops, one
+   compilation per sweep, traced against concrete within `RTOL_LATTICE`).

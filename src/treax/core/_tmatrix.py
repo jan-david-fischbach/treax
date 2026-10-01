@@ -19,6 +19,7 @@ from __future__ import annotations
 import warnings
 from typing import ClassVar
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -34,7 +35,7 @@ from treax.core._bases import (
 from treax.core._material import Material
 from treax.core._operators import Expand, expand, expandlattice
 from treax.core._physicsarray import PhysicsArray
-from treax.core._util import HashableArray, concrete, is_concrete
+from treax.core._util import HashableArray, is_concrete
 
 __all__ = [
     "TMatrix",
@@ -88,11 +89,11 @@ class _LatticeInteraction:
     def __init__(self, tmat):
         self._t = tmat
 
-    def _coupling(self, lattice, kpar, eta):
+    def _coupling(self, lattice, kpar, eta, nshells):
         t = self._t
         return expandlattice(
             lattice, kpar, t.basis, eta=eta, k0=t.k0, material=t.material,
-            poltype=t.poltype,
+            poltype=t.poltype, nshells=nshells,
         )  # fmt: skip
 
     def _matrix(self, c):
@@ -100,13 +101,17 @@ class _LatticeInteraction:
         eye = jnp.eye(len(self._t.basis), dtype=tc.data.dtype)
         return tc._with(eye - tc.data, [tc._axes(0), tc._axes(1)])
 
-    def __call__(self, lattice, kpar, *, eta=0) -> PhysicsArray:
-        """The matrix ``1 - T C_lattice`` (_tmatrix.py:37)."""
-        return self._matrix(self._coupling(lattice, kpar, eta))
+    def __call__(self, lattice, kpar, *, eta=0, nshells=None) -> PhysicsArray:
+        """The matrix ``1 - T C_lattice`` (_tmatrix.py:37).
 
-    def solve(self, lattice, kpar, *, eta=0) -> TMatrix:
+        ``lattice`` and ``kpar`` may be traced; ``nshells = (n_real, n_rec)`` fixes
+        the truncation of the lattice sums (see :func:`treax.lattice.estimate_nshells`).
+        """
+        return self._matrix(self._coupling(lattice, kpar, eta, nshells))
+
+    def solve(self, lattice, kpar, *, eta=0, nshells=None) -> TMatrix:
         """The T-matrix of the periodic arrangement (the lattice sums once)."""
-        c = self._coupling(lattice, kpar, eta)
+        c = self._coupling(lattice, kpar, eta, nshells)
         data = jnp.linalg.solve(self._matrix(c).data, self._t.data)
         return self._t._like(data, lattice=c.lattice, kpar=c.kpar)
 
@@ -540,15 +545,19 @@ class TMatrixC(_TMatrixBase):
         return cls(tmat, k0, basis, material=materials[-1], poltype="helicity")
 
     @classmethod
-    def from_array(cls, tm, basis, *, eta=0) -> TMatrixC:
+    def from_array(cls, tm, basis, *, eta=0, nshells=None) -> TMatrixC:
         """Cylindrical T-matrix of a 1d array of spherical T-matrices (_tmatrix.py:625).
 
         Args:
             tm: :class:`TMatrix` with ``lattice`` (1d, along z) and ``kpar``.
             basis: Cylindrical wave basis of the result.
             eta: Ewald split parameter (0: automatic).
+            nshells: Shell counts ``(n_real, n_rec)`` of the lattice sums (see
+                :func:`treax.lattice.estimate_nshells`); None: host pre-pass.
         """
-        x = (tm @ Expand(basis).inv).expandlattice(basis=basis, eta=eta)
+        x = (tm @ Expand(basis).inv).expandlattice(
+            basis=basis, eta=eta, nshells=nshells
+        )
         return cls(
             x.data, tm.k0, basis, material=tm.material, poltype=tm.poltype,
             lattice=tm.lattice, kpar=tm.kpar,
@@ -660,7 +669,7 @@ def _from_field(kx, ky, kz, field, poltype):
         n = sp.vpw_N(kx[..., 1], ky[..., 1], kz[..., 1], 0, 0, 0)
         return jnp.stack([-(m @ field), n @ field], -1)
     if poltype == "helicity":
-        a = sp.vpw_A(kx, ky, kz, 0, 0, 0, jnp.array([1, 0]))
+        a = sp.vpw_A(kx, ky, kz, 0, 0, 0, np.array([1, 0]))
         return a @ field
     raise ValueError(f"invalid 'poltype': {poltype}")
 
@@ -689,8 +698,18 @@ def _plane_wave(kvec, pol, *, k0, basis, material, modetype, poltype):
 
 
 def _index_comp(basis, kpar, pol):
-    """Index of the mode ``(kpar, pol)``; for a K axis it must be the same for all K."""
-    k1, k2 = (concrete(getattr(basis, n), "plane_wave") for n in ("k1", "k2"))
+    """Index of the mode ``(kpar, pol)``; for a K axis it must be the same for all K.
+
+    A traced index (``argmax`` of the matches) if ``kpar`` or the basis is traced.
+    """
+    if not (is_concrete(kpar) and is_concrete(basis.k1) and is_concrete(basis.k2)):
+        k1, k2 = basis.k1, basis.k2
+        hit = (jnp.abs(k1 - kpar[..., :1]) < 1e-14) & (
+            jnp.abs(k2 - kpar[..., 1:]) < 1e-14
+        )
+        hit = jnp.all(jnp.atleast_2d(hit & (basis.pol == pol)), 0)
+        return jnp.argmax(hit)
+    k1, k2 = (np.asarray(getattr(basis, n)) for n in ("k1", "k2"))
     kp = np.asarray(kpar)
     hit = (np.abs(k1 - kp[..., :1]) < 1e-14) & (np.abs(k2 - kp[..., 1:]) < 1e-14)
     hit = np.all(np.atleast_2d(hit & (basis.pol == pol)), 0)
@@ -710,12 +729,12 @@ def _plane_wave_partial(kpar, pol, *, k0, basis, material, modetype, poltype):
         if modetype not in ("up", "down"):
             raise ValueError(f"invalid 'modetype': {modetype}")
         poltype = _config.POLTYPE if poltype is None else poltype
-        kp = concrete(kpar, "plane_wave")
         kvecs = basis.kvecs(k0, material, modetype)
         if poltype == "parity":
-            cols = [_index_comp(basis, kp, 0)] * 2
+            cols = [_index_comp(basis, kpar, 0)] * 2
         else:
-            cols = [_index_comp(basis, kp, 1), _index_comp(basis, kp, 0)]
+            cols = [_index_comp(basis, kpar, 1), _index_comp(basis, kpar, 0)]
+        cols = jnp.stack(cols) if any(isinstance(c, jax.Array) for c in cols) else cols
         kx, ky, kz = (k[..., cols] for k in kvecs)
         amp = _from_field(kx, ky, kz, pol, poltype)
     match = (jnp.abs(kpar[..., :1] - basis.k1) < 1e-14) & (

@@ -10,7 +10,10 @@ First release: treams ported to JAX.
   custom JVPs.
 - **Lattice sums** (`treax.lattice`): Ewald sums for 1d/2d/3d lattices of spherical and
   cylindrical waves (shifted variants), direct sums, geometry; host-side truncation
-  (ADR-005), batched over wave numbers and tangential wave vectors.
+  (ADR-005), batched over wave numbers and tangential wave vectors. Traced `kpar`,
+  lattice vectors, positions and cylindrical `kz` (gradients and `vmap` over the
+  lattice and the angle of incidence) with user shell counts
+  `nshells=(n_real, n_rec)` from `treax.lattice.estimate_nshells`.
 - **Kernels** (`treax.sw`, `cw`, `pw`, `coeffs`): translation, rotation, expansion and
   periodic kernels, Mie coefficients of (multilayer, chiral) spheres and cylinders,
   Fresnel coefficients.
