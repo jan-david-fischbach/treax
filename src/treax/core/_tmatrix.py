@@ -17,6 +17,7 @@ The illumination helpers (``plane_wave``, ``plane_wave_angle``, ``spherical_wave
 from __future__ import annotations
 
 import warnings
+from typing import ClassVar
 
 import jax.numpy as jnp
 import numpy as np
@@ -28,14 +29,16 @@ from treax.core._bases import (
     PlaneWaveBasisByComp,
     PlaneWaveBasisByUnitVector,
     SphericalWaveBasis,
+    _new,
 )
 from treax.core._material import Material
-from treax.core._operators import expand, expandlattice
+from treax.core._operators import Expand, expand, expandlattice
 from treax.core._physicsarray import PhysicsArray
 from treax.core._util import HashableArray, concrete, is_concrete
 
 __all__ = [
     "TMatrix",
+    "TMatrixC",
     "cylindrical_wave",
     "plane_wave",
     "plane_wave_angle",
@@ -107,13 +110,13 @@ class _LatticeInteraction:
         return self._t._like(data, lattice=c.lattice, kpar=c.kpar)
 
 
-class TMatrix(PhysicsArray):
-    """T-matrix with a spherical wave basis (_tmatrix.py:55).
+class _TMatrixBase(PhysicsArray):
+    """Shared part of :class:`TMatrix` and :class:`TMatrixC`.
 
     Args:
         data: ``(K, N, N)`` (or ``(N, N)``, then ``K = 1``).
         k0: Vacuum wave number, scalar or ``(K,)``.
-        basis: :class:`SphericalWaveBasis`; defaults to the default basis of length N.
+        basis: Basis of the class; defaults to the default basis of length N.
         material: Embedding material; defaults to vacuum.
         poltype: Polarization type; defaults to ``treax._config.POLTYPE``.
         modetype: Must be ``("singular", "regular")`` (or ``None``).
@@ -149,10 +152,10 @@ class TMatrix(PhysicsArray):
             if mt[0] not in (None, "singular") or mt[1] not in (None, "regular"):
                 raise ValueError("invalid modetype")
         if basis is None:
-            n = data.shape[-1]
-            basis = SphericalWaveBasis.default(SphericalWaveBasis.defaultlmax(n))
-        if not isinstance(basis, SphericalWaveBasis):
-            raise ValueError("TMatrix needs a SphericalWaveBasis")
+            basis = self._default_basis(data.shape[-1])
+        if not isinstance(basis, self._basis_cls):
+            name = self._basis_cls.__name__
+            raise ValueError(f"{type(self).__name__} needs a {name}")
         material = Material() if material is None else Material(material)
         super().__init__(
             data, k0, basis, poltype, ("singular", "regular"), material=material,
@@ -161,58 +164,19 @@ class TMatrix(PhysicsArray):
         if self.k0.shape[0] not in (1, self.data.shape[0]):
             raise ValueError("k0 does not match the K axis")
 
-    def _like(self, data, **changes) -> TMatrix:
-        """T-matrix with new data and the annotations of ``self``."""
+    def _like(self, data, **changes):
+        """T-matrix of the same class with new data and the annotations of ``self``."""
         kwargs = dict(
             material=self.material, poltype=self.poltype, lattice=self.lattice,
             kpar=self.kpar,
         )  # fmt: skip
         kwargs.update(changes)
-        return TMatrix(data, self.k0, self.basis, **kwargs)
+        return type(self)(data, self.k0, self.basis, **kwargs)
 
     # ------------------------------------------------------------- constructors
 
     @classmethod
-    def sphere(cls, lmax, k0, radii, materials, poltype=None) -> TMatrix:
-        """T-matrix of a (multilayer) sphere (_tmatrix.py:117).
-
-        Args:
-            lmax: Maximal degree (static).
-            k0: Vacuum wave number, scalar or ``(K,)``.
-            radii: Radius, or radii of the shells from the inside out (``(L,)``, each
-                entry scalar or ``(K,)``).
-            materials: ``L + 1`` materials from the inside out; the last one embeds.
-                Their parameters may be ``(K,)`` (dispersion).
-            poltype: Polarization type of the result.
-        """
-        poltype = _config.POLTYPE if poltype is None else poltype
-        materials = [Material(m) for m in materials]
-        radii = jnp.asarray(radii, float)
-        radii = radii[None] if radii.ndim == 0 else radii  # (L,) or (L, K)
-        if radii.shape[0] != len(materials) - 1:
-            raise ValueError("incompatible lengths of radii and materials")
-        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
-        x = k0[:, None] * (radii[None, :] if radii.ndim == 1 else radii.T)
-        params = [
-            jnp.stack(jnp.broadcast_arrays(*(getattr(m, n) for m in materials)), -1)
-            for n in ("epsilon", "mu", "kappa")
-        ]
-        mie = coeffs.mie_table(lmax, x, *params)  # (K, lmax + 1, 2, 2)
-        basis = SphericalWaveBasis.default(lmax)
-        same = (basis.l[:, None] == basis.l[None, :]) & (
-            basis.m[:, None] == basis.m[None, :]
-        )
-        vals = mie[..., basis.l[:, None], basis.pol[:, None], basis.pol[None, :]]
-        tmat = jnp.where(same, vals, 0j)
-        res = cls(tmat, k0, basis, material=materials[-1], poltype="helicity")
-        if poltype == "helicity":
-            return res
-        data = res.changepoltype(poltype).data
-        data = jnp.where(jnp.eye(len(basis), dtype=bool), data, 0)
-        return cls(data, k0, basis, material=materials[-1], poltype=poltype)
-
-    @classmethod
-    def cluster(cls, tmats, positions) -> TMatrix:
+    def cluster(cls, tmats, positions):
         """Block-diagonal T-matrix of several objects (_tmatrix.py:166).
 
         Args:
@@ -242,17 +206,10 @@ class TMatrix(PhysicsArray):
                     same = (a == b) if name == "material" else np.array_equal(a, b)
                     if not same:
                         raise ValueError(f"incompatible {name}: '{a}' and '{b}'")
-        table = np.concatenate(
-            [
-                np.column_stack([np.full(len(tm.basis), j), tm.basis.l, tm.basis.m,
-                                 tm.basis.pol])
-                for j, tm in enumerate(tmats)
-            ]
-        )  # fmt: skip
-        basis = SphericalWaveBasis(HashableArray(table), positions)
+        basis = cls._cluster_basis(tmats, positions)
         datas = [tm.data for tm in tmats]
         kk = max(d.shape[0] for d in datas)
-        n = table.shape[0]
+        n = len(basis)
         data = jnp.zeros((kk, n, n), jnp.result_type(*datas))
         i = 0
         for d in datas:
@@ -293,6 +250,83 @@ class TMatrix(PhysicsArray):
     def _ks_pol(self):
         """Wave number of the polarization of each mode ``(K, N)``."""
         return self.ks[:, self.basis.pol]
+
+    def __getitem__(self, key):
+        """A sub-basis selects the modes on both axes (_tmatrix.py:445)."""
+        if isinstance(key, self._basis_cls):
+            key = (key, key)
+        return super().__getitem__(key)
+
+
+class TMatrix(_TMatrixBase):
+    """T-matrix with a spherical wave basis (_tmatrix.py:55).
+
+    Args:
+        data: ``(K, N, N)`` (or ``(N, N)``, then ``K = 1``).
+        k0: Vacuum wave number, scalar or ``(K,)``.
+        basis: :class:`SphericalWaveBasis`; defaults to the default basis of length N.
+        material: Embedding material; defaults to vacuum.
+        poltype: Polarization type; defaults to ``treax._config.POLTYPE``.
+        modetype: Must be ``("singular", "regular")`` (or ``None``).
+        lattice: Optional lattice of a periodic arrangement.
+        kpar: Optional tangential wave vector of a periodic arrangement.
+    """
+
+    _basis_cls: ClassVar[type] = SphericalWaveBasis
+
+    @staticmethod
+    def _default_basis(n):
+        return SphericalWaveBasis.default(SphericalWaveBasis.defaultlmax(n))
+
+    @staticmethod
+    def _cluster_basis(tmats, positions):
+        table = np.concatenate(
+            [
+                np.column_stack([np.full(len(tm.basis), j), tm.basis.l, tm.basis.m,
+                                 tm.basis.pol])
+                for j, tm in enumerate(tmats)
+            ]
+        )  # fmt: skip
+        return SphericalWaveBasis(HashableArray(table), positions)
+
+    @classmethod
+    def sphere(cls, lmax, k0, radii, materials, poltype=None) -> TMatrix:
+        """T-matrix of a (multilayer) sphere (_tmatrix.py:117).
+
+        Args:
+            lmax: Maximal degree (static).
+            k0: Vacuum wave number, scalar or ``(K,)``.
+            radii: Radius, or radii of the shells from the inside out (``(L,)``, each
+                entry scalar or ``(K,)``).
+            materials: ``L + 1`` materials from the inside out; the last one embeds.
+                Their parameters may be ``(K,)`` (dispersion).
+            poltype: Polarization type of the result.
+        """
+        poltype = _config.POLTYPE if poltype is None else poltype
+        materials = [Material(m) for m in materials]
+        radii = jnp.asarray(radii, float)
+        radii = radii[None] if radii.ndim == 0 else radii  # (L,) or (L, K)
+        if radii.shape[0] != len(materials) - 1:
+            raise ValueError("incompatible lengths of radii and materials")
+        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        x = k0[:, None] * (radii[None, :] if radii.ndim == 1 else radii.T)
+        params = [
+            jnp.stack(jnp.broadcast_arrays(*(getattr(m, n) for m in materials)), -1)
+            for n in ("epsilon", "mu", "kappa")
+        ]
+        mie = coeffs.mie_table(lmax, x, *params)  # (K, lmax + 1, 2, 2)
+        basis = SphericalWaveBasis.default(lmax)
+        same = (basis.l[:, None] == basis.l[None, :]) & (
+            basis.m[:, None] == basis.m[None, :]
+        )
+        vals = mie[..., basis.l[:, None], basis.pol[:, None], basis.pol[None, :]]
+        tmat = jnp.where(same, vals, 0j)
+        res = cls(tmat, k0, basis, material=materials[-1], poltype="helicity")
+        if poltype == "helicity":
+            return res
+        data = res.changepoltype(poltype).data
+        data = jnp.where(jnp.eye(len(basis), dtype=bool), data, 0)
+        return cls(data, k0, basis, material=materials[-1], poltype=poltype)
 
     @property
     def xs_ext_avg(self) -> jnp.ndarray:
@@ -401,11 +435,166 @@ class TMatrix(PhysicsArray):
             res &= jnp.sum((grid - p) ** 2, axis=-1) > r * r
         return res
 
-    def __getitem__(self, key):
-        """A sub-basis selects the modes on both axes (_tmatrix.py:445)."""
-        if isinstance(key, SphericalWaveBasis):
-            key = (key, key)
-        return super().__getitem__(key)
+
+class TMatrixC(_TMatrixBase):
+    """T-matrix with a cylindrical wave basis (_tmatrix.py:455).
+
+    Args:
+        data: ``(K, N, N)`` (or ``(N, N)``, then ``K = 1``).
+        k0: Vacuum wave number, scalar or ``(K,)``.
+        basis: :class:`CylindricalWaveBasis`; defaults to ``kz = 0`` and the
+            ``mmax`` of length N.
+        material: Embedding material; defaults to vacuum.
+        poltype: Polarization type; defaults to ``treax._config.POLTYPE``.
+        modetype: Must be ``("singular", "regular")`` (or ``None``).
+        lattice: Optional lattice of a periodic arrangement.
+        kpar: Optional tangential wave vector of a periodic arrangement.
+    """
+
+    _basis_cls: ClassVar[type] = CylindricalWaveBasis
+
+    @staticmethod
+    def _default_basis(n):
+        return CylindricalWaveBasis.default([0], CylindricalWaveBasis.defaultmmax(n))
+
+    @staticmethod
+    def _cluster_basis(tmats, positions):
+        table = np.concatenate(
+            [
+                np.column_stack([np.full(len(tm.basis), j), tm.basis.m, tm.basis.pol])
+                for j, tm in enumerate(tmats)
+            ]
+        )
+        kz = jnp.concatenate([jnp.asarray(tm.basis.kz) for tm in tmats], -1)
+        fields = CylindricalWaveBasis._fields(table, kz, positions, None, None)
+        return _new(CylindricalWaveBasis, fields)
+
+    @property
+    def krhos(self) -> jnp.ndarray:
+        r"""Radial wave numbers :math:`\sqrt{k^2 - k_z^2}` of the modes ``(K, N)``."""
+        return jnp.atleast_2d(
+            self.material.krhos(self.k0, self.basis.kz, self.basis.pol)
+        )
+
+    @classmethod
+    def cylinder(cls, kzs, mmax, k0, radii, materials) -> TMatrixC:
+        """T-matrix of a (multilayer) infinite cylinder (_tmatrix.py:526).
+
+        Args:
+            kzs: z components of the wave vector ``(nkz,)`` (dynamic).
+            mmax: Maximal order (static).
+            k0: Vacuum wave number, scalar or ``(K,)``.
+            radii: Radius, or radii of the shells from the inside out (``(L,)``, each
+                entry scalar or ``(K,)``).
+            materials: ``L + 1`` materials from the inside out; the last one embeds.
+        """
+        materials = [Material(m) for m in materials]
+        kzs = jnp.atleast_1d(jnp.asarray(kzs, float))
+        radii = jnp.asarray(radii, float)
+        radii = radii[None] if radii.ndim == 0 else radii  # (L,) or (L, K)
+        if radii.shape[0] != len(materials) - 1:
+            raise ValueError("incompatible lengths of radii and materials")
+        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        rad = radii[None, None, :] if radii.ndim == 1 else radii.T[:, None, :]
+        params = [
+            jnp.stack(jnp.broadcast_arrays(*(getattr(m, n) for m in materials)), -1)
+            for n in ("epsilon", "mu", "kappa")
+        ]
+        params = [p[..., None, :] if p.ndim > 1 else p for p in params]
+        mie = coeffs.mie_cyl_table(
+            mmax, kzs[None, :], k0[:, None], rad, *params
+        )  # (K, nkz, 2 mmax + 1, 2, 2)
+        basis = CylindricalWaveBasis.default(kzs, mmax)
+        ikz = np.arange(len(basis)) // (2 * (2 * mmax + 1))
+        same = (ikz[:, None] == ikz[None, :]) & (basis.m[:, None] == basis.m[None, :])
+        vals = mie[
+            :, ikz[:, None], basis.m[:, None] + mmax, basis.pol[:, None],
+            basis.pol[None, :],
+        ]  # fmt: skip
+        tmat = jnp.where(same, vals, 0j)
+        return cls(tmat, k0, basis, material=materials[-1], poltype="helicity")
+
+    @classmethod
+    def from_array(cls, tm, basis, *, eta=0) -> TMatrixC:
+        """Cylindrical T-matrix of a 1d array of spherical T-matrices (_tmatrix.py:625).
+
+        Args:
+            tm: :class:`TMatrix` with ``lattice`` (1d, along z) and ``kpar``.
+            basis: Cylindrical wave basis of the result.
+            eta: Ewald split parameter (0: automatic).
+        """
+        x = (tm @ Expand(basis).inv).expandlattice(basis=basis, eta=eta)
+        return cls(
+            x.data, tm.k0, basis, material=tm.material, poltype=tm.poltype,
+            lattice=tm.lattice, kpar=tm.kpar,
+        )  # fmt: skip
+
+    def _nkz(self):
+        return np.unique(concrete(self.basis.kz, "TMatrixC cross widths")).size
+
+    @property
+    def xw_ext_avg(self) -> jnp.ndarray:
+        r"""Averaged extinction cross width ``(K,)`` (_tmatrix.py:633).
+
+        :math:`-\frac{2}{n_{k_z}} \sum \Re(T_{sk_zm,sk_zm}) / k_s`.
+        """
+        self._check_global()
+        diag = jnp.diagonal(self.data, axis1=-2, axis2=-1).real
+        return -2 * jnp.sum(diag / jnp.real(self._ks_pol()), -1) / self._nkz()
+
+    @property
+    def xw_sca_avg(self) -> jnp.ndarray:
+        r"""Averaged scattering cross width ``(K,)`` (_tmatrix.py:671).
+
+        :math:`\frac{2}{n_{k_z}} \sum |T|^2 / k_s`.
+        """
+        self._check_global()
+        ks = jnp.real(self._ks_pol())[..., :, None]
+        return 2 * jnp.sum(jnp.abs(self.data) ** 2 / ks, (-2, -1)) / self._nkz()
+
+    def xw(self, illu, flux=0.5) -> tuple:
+        r"""Scattering and extinction cross widths ``(K,)`` (_tmatrix.py:707).
+
+        Args:
+            illu: Illumination coefficients, a 1d :class:`PhysicsArray` ``(K, N)``; it
+                is expanded into the T-matrix basis if it has another basis.
+            flux: Incoming flux (0.5 for a unit plane wave).
+
+        Returns:
+            ``(lambda_sca, lambda_ext)``.
+        """
+        if not _material_real(self.material):
+            raise NotImplementedError
+        if not isinstance(illu, PhysicsArray):
+            illu = PhysicsArray(jnp.atleast_2d(illu), basis=self.basis)
+        if not isinstance(illu.basis, CylindricalWaveBasis):
+            illu = expand(
+                (self.basis, illu.basis), illu.modetype, k0=self.k0,
+                material=self.material, poltype=self.poltype,
+            ) @ illu  # fmt: skip
+        a = illu.data
+        p = (self.data @ a[..., None])[..., 0]
+        p_invk = p / self._ks_pol()
+        c = expand(
+            self.basis, "singular", k0=self.k0, material=self.material,
+            poltype=self.poltype,
+        ).data  # fmt: skip
+        cp = (c @ p_invk[..., None])[..., 0]
+        sca = 2 * jnp.real(jnp.sum(jnp.conj(p) * cp, -1)) / flux
+        ext = -2 * jnp.real(jnp.sum(jnp.conj(a) * p_invk, -1)) / flux
+        return sca, ext
+
+    def valid_points(self, grid, radii):
+        """Grid points outside all circumscribing cylinders (_tmatrix.py:760)."""
+        grid = jnp.asarray(grid)
+        if grid.shape[-1] not in (2, 3):
+            raise ValueError("invalid grid")
+        if len(radii) != len(self.basis.positions):
+            raise ValueError("invalid length of 'radii'")
+        res = jnp.ones(grid.shape[:-1], bool)
+        for r, p in zip(radii, self.basis.positions, strict=True):
+            res &= jnp.sum((grid[..., :2] - p[:2]) ** 2, axis=-1) > r * r
+        return res
 
 
 # ---------------------------------------------------------------- illuminations
