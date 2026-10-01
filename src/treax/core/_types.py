@@ -31,7 +31,9 @@ from __future__ import annotations
 import equinox as eqx
 import jax
 import jax.numpy as jnp
-import numpy as np
+
+from treax.core._bases import BasisSet, SphericalWaveBasis
+from treax.core._util import HashableArray
 
 __all__ = [
     "HashableArray",
@@ -42,172 +44,12 @@ __all__ = [
 ]
 
 
-class HashableArray:
-    """Immutable, hashable wrapper around a host NumPy array (static metadata).
-
-    Used for mode indices stored as ``eqx.field(static=True)``. JAX hashes the
-    treedef (and therefore every static field) on every call of a jitted function
-    and compares it with ``==`` on a cache hit. A tuple of Python ints costs O(N)
-    for both; this wrapper caches the hash (O(N) once, at construction) and short
-    circuits equality on identity.
-
-    Args:
-        array: Array-like; it is copied and made read-only.
-    """
-
-    __slots__ = ("_array", "_hash")
-
-    def __init__(self, array):
-        arr = np.array(array, copy=True)
-        arr.flags.writeable = False
-        self._array = arr
-        self._hash = hash((arr.shape, arr.dtype.str, arr.tobytes()))
-
-    @property
-    def array(self) -> np.ndarray:
-        """The wrapped read-only array."""
-        return self._array
-
-    def __hash__(self):
-        return self._hash
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if not isinstance(other, HashableArray):
-            return NotImplemented
-        return (
-            self._hash == other._hash
-            and self._array.shape == other._array.shape
-            and self._array.dtype == other._array.dtype
-            and bool(np.array_equal(self._array, other._array))
-        )
-
-    def __len__(self):
-        return len(self._array)
-
-    def __repr__(self):
-        return f"HashableArray({self._array!r})"
-
-
 def _as_float_array(x):
     """Convert to a JAX array with an inexact dtype, keeping tracers and dtypes."""
     x = jnp.asarray(x)
     if not jnp.issubdtype(x.dtype, jnp.inexact):
         x = x.astype(jnp.result_type(float))
     return x
-
-
-class SphericalWaveBasis(eqx.Module):
-    """Basis of spherical waves (port of ``treams.SphericalWaveBasis``, _core.py:76).
-
-    Attributes:
-        modes: Static ``(N, 4)`` integer table with columns ``pidx, l, m, pol``.
-        positions: Dynamic ``(P, 3)`` array of origins. Differentiable.
-    """
-
-    modes: HashableArray = eqx.field(static=True)
-    positions: jax.Array
-
-    def __init__(self, modes, positions=None):
-        """Create a basis.
-
-        Args:
-            modes: Sequence of ``(l, m, pol)`` or ``(pidx, l, m, pol)`` integer tuples,
-                or a ``HashableArray`` with 4 columns. Duplicates are removed keeping
-                the first occurrence (like treams).
-            positions: Origins, shape ``(P, 3)`` or ``(3,)``. Defaults to the origin.
-                May be a tracer.
-        """
-        if isinstance(modes, HashableArray):
-            table = modes.array
-        else:
-            table = np.asarray(modes, dtype=int).reshape(-1, np.shape(modes)[-1] or 4)
-            if table.shape[1] == 3:
-                table = np.concatenate([np.zeros((len(table), 1), int), table], axis=1)
-            if table.shape[1] != 4:
-                raise ValueError("invalid shape of modes")
-            _, first = np.unique(table, axis=0, return_index=True)
-            table = table[np.sort(first)]
-        if positions is None:
-            positions = np.zeros((1, 3))
-        positions = _as_float_array(positions)
-        if positions.ndim == 1:
-            positions = positions[None, :]
-        if positions.ndim != 2 or positions.shape[1] != 3:
-            raise ValueError(f"invalid shape of positions {positions.shape}")
-        pidx, l, m, pol = table.T  # noqa: E741
-        if np.any(l < 1):
-            raise ValueError("'l' must be a strictly positive integer")
-        if np.any(np.abs(m) > l):
-            raise ValueError("'|m|' cannot be larger than 'l'")
-        if np.any((pol < 0) | (pol > 1)):
-            raise ValueError("polarization must be '0' or '1'")
-        if np.any((pidx < 0) | (pidx >= positions.shape[0])):
-            raise ValueError("undefined position is indexed")
-        self.modes = modes if isinstance(modes, HashableArray) else HashableArray(table)
-        self.positions = positions
-
-    @classmethod
-    def default(cls, lmax: int, nmax: int = 1, positions=None) -> SphericalWaveBasis:
-        """Default mode order, identical to treams (``_core.py:238``).
-
-        Args:
-            lmax: Maximal multipole order (static).
-            nmax: Number of positions (static).
-            positions: Origins ``(nmax, 3)``; may be a tracer.
-        """
-        modes = [
-            (n, l, m, p)
-            for n in range(nmax)
-            for l in range(1, lmax + 1)  # noqa: E741
-            for m in range(-l, l + 1)
-            for p in (1, 0)
-        ]
-        if positions is None:
-            positions = np.zeros((nmax, 3))
-        return cls(modes, positions)
-
-    @property
-    def pidx(self) -> np.ndarray:
-        """Position index of each mode (static, host NumPy)."""
-        return self.modes.array[:, 0]
-
-    @property
-    def l(self) -> np.ndarray:  # noqa: E743
-        """Angular momentum of each mode (static, host NumPy)."""
-        return self.modes.array[:, 1]
-
-    @property
-    def m(self) -> np.ndarray:
-        """Angular momentum z-projection of each mode (static, host NumPy)."""
-        return self.modes.array[:, 2]
-
-    @property
-    def pol(self) -> np.ndarray:
-        """Polarization index of each mode (static, host NumPy)."""
-        return self.modes.array[:, 3]
-
-    def __len__(self):
-        return len(self.modes)
-
-    def __getitem__(self, idx) -> SphericalWaveBasis:
-        """Static subset of the basis (host indexing); the positions are kept."""
-        if isinstance(idx, int | np.integer):
-            idx = [idx]
-        return SphericalWaveBasis(HashableArray(self.modes.array[idx]), self.positions)
-
-    def index(self, other: SphericalWaveBasis) -> np.ndarray:
-        """Static indices of the modes of ``other`` within this basis.
-
-        Raises:
-            ValueError: if a mode of ``other`` is not contained in this basis.
-        """
-        lookup = {tuple(row): i for i, row in enumerate(self.modes.array.tolist())}
-        try:
-            return np.array([lookup[tuple(r)] for r in other.modes.array.tolist()], int)
-        except KeyError as err:
-            raise ValueError(f"mode {err.args[0]} not in basis") from None
 
 
 def _merge(name, a, b):
@@ -222,7 +64,7 @@ def _merge(name, a, b):
 def _merge_basis(a, b):
     if a is None:
         return b
-    if b is None or a.modes == b.modes:
+    if b is None or a.compatible(b):
         return a
     raise ValueError("incompatible 'basis' (modes) on contracted axes")
 
@@ -385,7 +227,7 @@ class PhysicsArray(eqx.Module):
         for i, sel in enumerate(key):
             if sel is None or (isinstance(sel, slice) and sel == slice(None)):
                 continue
-            if not isinstance(sel, SphericalWaveBasis):
+            if not isinstance(sel, BasisSet):
                 raise TypeError("index with a basis (static mode selection)")
             if basis[i] is None:
                 raise ValueError(f"axis {i} has no basis to index")
