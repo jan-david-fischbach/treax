@@ -284,13 +284,7 @@ class PhysicsArray(eqx.Module):
         if not isinstance(other, PhysicsArray):
             return self._matmul_plain(jnp.asarray(other), right=True)
         _merge_axes(self._axes(-1), other._axes(0))
-        a, b = self.data, other.data
-        if other.ndim == 1:
-            data = (a @ b[..., None])[..., 0]
-        elif self.ndim == 1:
-            data = (a[..., None, :] @ b)[..., 0, :]
-        else:
-            data = a @ b
+        data = _contract(self.data, other.data)
         axes = [self._axes(i) for i in range(self.ndim - 1)]
         axes += [other._axes(i) for i in range(1, other.ndim)]
         axes = _transparent(axes, self, other)
@@ -416,6 +410,21 @@ class PhysicsArray(eqx.Module):
         if not axes:
             data, axes = data[:, None], [{}]
         return self._with(data, axes)
+
+
+def _contract(a, b):
+    """Contract the last annotated axis of ``a`` with the first of ``b`` per K entry.
+
+    ``a`` is ``(K, *s, N)`` and ``b`` ``(K, N, *t)`` (K may be 1 on either side); the
+    result is ``(K, *s, *t)``.
+    """
+    kk = max(a.shape[0], b.shape[0])
+    s, t = a.shape[1:-1], b.shape[2:]
+    a2 = jnp.broadcast_to(a.reshape(a.shape[0], -1, a.shape[-1]),
+                          (kk, int(np.prod(s, dtype=int)), a.shape[-1]))  # fmt: skip
+    b2 = jnp.broadcast_to(b.reshape(b.shape[0], b.shape[1], -1),
+                          (kk, b.shape[1], int(np.prod(t, dtype=int))))  # fmt: skip
+    return (a2 @ b2).reshape((kk, *s, *t))
 
 
 def _transparent(axes, a, b):
