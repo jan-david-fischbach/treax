@@ -17,7 +17,7 @@ Goals:
 - **treams-compatible API**: treams is the reference oracle for every kernel
   (float64/complex128, matching to about 1e-12 where treams itself is accurate).
 
-> Status: **bootstrap / pre-alpha**. The workplan lives exclusively in GitHub
+> Status: **alpha**: the treams API is ported (E0–E6); validation and release (E7). The workplan lives exclusively in GitHub
 > [issues](../../issues) and [milestones](../../milestones): epics E0–E7 with
 > sub-issues and "blocked by" dependencies. See [AGENTS.md](AGENTS.md) for how to pick up work.
 
@@ -37,7 +37,14 @@ For GPU: `uv sync --extra dev --extra cuda`. Consumer GPUs have low FP64 through
 performance is judged on CPU and datacenter GPUs (see ADR-002). GPU benchmarks run
 locally, not in CI (see docs/benchmarks/README.md).
 
-## Documentation map
+## Documentation
+
+User guides (build with `uv run --extra docs mkdocs serve`):
+[getting started](docs/getting-started.md), [migrating from treams](docs/migration.md),
+[examples](docs/examples.md), [performance guide](docs/performance.md); runnable
+scripts in [examples/](examples/).
+
+Design and porting notes:
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layers, K convention, static and dynamic data
 - [docs/adr/](docs/adr/): architecture decision records

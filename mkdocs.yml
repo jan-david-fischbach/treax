@@ -1,0 +1,59 @@
+site_name: treax
+site_description: JAX port of treams — T-matrix scattering with GPU support, autodiff and wavenumber batching
+repo_url: https://github.com/jan-david-fischbach/treax
+docs_dir: docs
+theme:
+  name: material
+  features: [content.code.copy, navigation.sections, content.tabs.link]
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.tabbed: {alternate_style: true}
+  - pymdownx.arithmatex: {generic: true}
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            docstring_options:
+              warn_missing_types: false
+              warn_unknown_params: false
+            show_source: false
+            members_order: source
+            show_root_heading: true
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Migrating from treams: migration.md
+  - Examples: examples.md
+  - Performance: performance.md
+  - API reference:
+      - High-level API: api/core.md
+      - Operators and illuminations: api/operators.md
+      - Kernels: api/kernels.md
+      - Lattice sums: api/lattice.md
+      - Special functions: api/special.md
+      - Files: api/io.md
+  - Design:
+      - Architecture: ARCHITECTURE.md
+      - "ADR-001: K axis": adr/001-k-batch-axis.md
+      - "ADR-002: evaluation strategy": adr/002-evaluation-strategy.md
+      - "ADR-003: PyTrees": adr/003-pytrees.md
+      - "ADR-004: precision": adr/004-precision-numerics.md
+      - "ADR-005: lattice truncation": adr/005-lattice-truncation.md
+      - Porting map: PORTING_MAP.md
+      - treams discrepancies: treams_discrepancies.md
+  - Benchmarks:
+      - Overview: benchmarks/README.md
+      - Lattice sums (E4): benchmarks/e4.7.md
+      - Wave kernels (E5): benchmarks/e5.8.md
+      - Examples (E7): benchmarks/e7.2.md
+not_in_nav: |
+  adr/000-template.md
+  benchmarks/*.md
