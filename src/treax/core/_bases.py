@@ -544,9 +544,9 @@ class CylindricalWaveBasis(_LocalBasis):
             kpar: Optional :class:`WaveVector`.
         """
         kzs = jnp.atleast_1d(as_inexact(kzs))
-        if kzs.ndim > 1:
-            raise ValueError(f"kzs has dimension larger than one: '{kzs.ndim}'")
-        nkz, nm = kzs.shape[0], 2 * mmax + 1
+        if kzs.ndim > 2:
+            raise ValueError(f"kzs has dimension larger than two: '{kzs.ndim}'")
+        nkz, nm = kzs.shape[-1], 2 * mmax + 1
         n, ikz, m, p = (
             g.ravel()
             for g in np.meshgrid(
@@ -557,14 +557,14 @@ class CylindricalWaveBasis(_LocalBasis):
         del nm
         table = np.stack([n, m, p], axis=-1).reshape(-1, 3)
         positions = _positions(positions, nmax)
-        return _new(cls, cls._fields(table, kzs[ikz], positions, lattice, kpar))
+        return _new(cls, cls._fields(table, kzs[..., ikz], positions, lattice, kpar))
 
     @classmethod
     def diffr_orders(cls, kz, mmax, lattice, bmax, nmax=1, positions=None):
         """Basis for a system periodic along z (_core.py:554).
 
         Args:
-            kz: Wave vector z-component (dynamic).
+            kz: Wave vector z-component, scalar or one per wave number ``(K,)``.
             mmax: Maximal ``|m|``.
             lattice: :class:`Lattice` or pitch (the z-part is used).
             bmax: Maximal momentum transfer (concrete, it fixes the number of orders).
@@ -574,9 +574,10 @@ class CylindricalWaveBasis(_LocalBasis):
         lattice = Lattice(lattice)
         rec = Lattice(lattice, "z").reciprocal
         nkz = int(np.floor(np.abs(bmax / concrete(rec, "diffr_orders"))))
-        kzs = kz + jnp.arange(-nkz, nkz + 1) * rec
+        kz = as_inexact(kz)
+        kzs = kz[..., None] + jnp.arange(-nkz, nkz + 1) * rec  # (nkz,) or (K, nkz)
         return cls.default(
-            kzs, mmax, nmax, positions, lattice=lattice, kpar=WaveVector(kz)
+            kzs, mmax, nmax, positions, lattice=lattice, kpar=WaveVector((kz,))
         )
 
     @staticmethod
@@ -825,7 +826,7 @@ class PlaneWaveBasisByComp(PlaneWaveBasis):
         """Diffraction orders of a 2d lattice within ``bmax`` (_core.py:1009).
 
         Args:
-            kpar: Tangential wave vector ``(2,)`` (dynamic).
+            kpar: Tangential wave vector ``(2,)`` or one per wave number ``(K, 2)``.
             lattice: 2d :class:`Lattice` (concrete, it fixes the orders).
             bmax: Maximal momentum transfer (concrete).
         """
@@ -834,8 +835,9 @@ class PlaneWaveBasisByComp(PlaneWaveBasis):
             raise ValueError("invalid lattice dimensions")
         latrec = lattice.reciprocal
         orders = la.diffr_orders_circle(concrete(latrec, "diffr_orders"), bmax)
-        kpars = jnp.asarray(kpar) + jnp.asarray(orders, latrec.dtype) @ latrec
-        wv = WaveVector(tuple(kpar), alignment=lattice.alignment)
+        kpar = as_inexact(kpar)  # (2,) or one per wave number (K, 2)
+        kpars = kpar[..., None, :] + jnp.asarray(orders, latrec.dtype) @ latrec
+        wv = WaveVector((kpar[..., 0], kpar[..., 1]), alignment=lattice.alignment)
         return cls.default(kpars, lattice.alignment, lattice=lattice, kpar=wv)
 
     def permute(self, n=1) -> PlaneWaveBasisByComp:

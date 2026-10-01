@@ -112,6 +112,24 @@ class TestAnnotations:
         c = a @ PhysicsArray(jnp.ones((1, 2, 2)))  # passes through (transparent)
         assert c.material == treax.Material(2)
 
+    def test_kpar_lattice_combine(self):
+        # compatible tangential wave vectors / lattices of different dimension merge
+        a = PhysicsArray(
+            jnp.ones((1, 2, 2)),
+            kpar=treax.WaveVector(0.1, "z"),
+            lattice=treax.Lattice(2),
+        )
+        b = PhysicsArray(
+            jnp.ones((1, 2, 2)), kpar=treax.WaveVector((0.1, 0.3), "zx"),
+            lattice=treax.Lattice(1, "x"),
+        )  # fmt: skip
+        c = a + b
+        assert c.kpar == treax.WaveVector((0.1, 0.3), "zx")
+        assert c.lattice == treax.Lattice([2, 1], "zx")
+        d = PhysicsArray(jnp.ones((1, 2, 2)), kpar=treax.WaveVector(0.2, "z"))
+        with pytest.raises(ValueError, match="kpar"):
+            a + d
+
     def test_positions_not_compared(self):
         b1 = treax.SphericalWaveBasis.default(1, positions=[0, 0, 0])
         b2 = treax.SphericalWaveBasis.default(1, positions=[0, 0, 1])

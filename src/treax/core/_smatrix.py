@@ -266,7 +266,7 @@ class SMatrices(eqx.Module):
         ks = jnp.stack([jnp.atleast_2d(m.ks(k0)) for m in materials], -2)  # (K, 2, 2)
         pols = np.array([0, 1])
         kzs = jnp.stack(
-            [jnp.atleast_2d(m.kzs(k0[:, None, None], basis.k1[..., None], basis.k2[
+            [jnp.atleast_2d(m.kzs(k0[:, None], basis.k1[..., None], basis.k2[
                 ..., None], pols)).reshape(k0.shape[0], len(basis), 2)
              for m in materials], -2,
         )  # (K, N, 2 sides, 2 pols)  # fmt: skip

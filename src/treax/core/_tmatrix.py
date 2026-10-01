@@ -95,18 +95,19 @@ class _LatticeInteraction:
             poltype=t.poltype,
         )  # fmt: skip
 
-    def __call__(self, lattice, kpar, *, eta=0) -> PhysicsArray:
-        """The matrix ``1 - T C_lattice`` (_tmatrix.py:37)."""
-        c = self._coupling(lattice, kpar, eta)
+    def _matrix(self, c):
         tc = self._t @ c
         eye = jnp.eye(len(self._t.basis), dtype=tc.data.dtype)
         return tc._with(eye - tc.data, [tc._axes(0), tc._axes(1)])
 
+    def __call__(self, lattice, kpar, *, eta=0) -> PhysicsArray:
+        """The matrix ``1 - T C_lattice`` (_tmatrix.py:37)."""
+        return self._matrix(self._coupling(lattice, kpar, eta))
+
     def solve(self, lattice, kpar, *, eta=0) -> TMatrix:
-        """The T-matrix of the periodic arrangement."""
+        """The T-matrix of the periodic arrangement (the lattice sums once)."""
         c = self._coupling(lattice, kpar, eta)
-        a = self(lattice, kpar, eta=eta)
-        data = jnp.linalg.solve(a.data, self._t.data)
+        data = jnp.linalg.solve(self._matrix(c).data, self._t.data)
         return self._t._like(data, lattice=c.lattice, kpar=c.kpar)
 
 
@@ -164,14 +165,33 @@ class _TMatrixBase(PhysicsArray):
         if self.k0.shape[0] not in (1, self.data.shape[0]):
             raise ValueError("k0 does not match the K axis")
 
+    # A T-matrix has one embedding, lattice and kpar for both axes. Read them from the
+    # first axis: under jit the per-axis copies are distinct tracers and could not be
+    # collapsed.
+    @property
+    def material(self):
+        """The embedding material."""
+        return self.materials[0]
+
+    @property
+    def lattice(self):
+        """Lattice of a periodic arrangement (or ``None``)."""
+        return self.lattices[0]
+
+    @property
+    def kpar(self):
+        """Tangential wave vector of a periodic arrangement (or ``None``)."""
+        return self.kpars[0]
+
     def _like(self, data, **changes):
         """T-matrix of the same class with new data and the annotations of ``self``."""
         kwargs = dict(
             material=self.material, poltype=self.poltype, lattice=self.lattice,
             kpar=self.kpar,
         )  # fmt: skip
+        basis = changes.pop("basis", self.basis)
         kwargs.update(changes)
-        return type(self)(data, self.k0, self.basis, **kwargs)
+        return type(self)(data, self.k0, basis, **kwargs)
 
     # ------------------------------------------------------------- constructors
 
@@ -252,9 +272,14 @@ class _TMatrixBase(PhysicsArray):
         return self.ks[:, self.basis.pol]
 
     def __getitem__(self, key):
-        """A sub-basis selects the modes on both axes (_tmatrix.py:445)."""
+        """A sub-basis selects the modes on both axes (_tmatrix.py:445).
+
+        The result is a T-matrix of the same class in the sub-basis (other keys give
+        a :class:`PhysicsArray`).
+        """
         if isinstance(key, self._basis_cls):
-            key = (key, key)
+            sub = super().__getitem__((key, key))
+            return self._like(sub.data, basis=sub.bases[0])
         return super().__getitem__(key)
 
 
@@ -530,7 +555,10 @@ class TMatrixC(_TMatrixBase):
         )  # fmt: skip
 
     def _nkz(self):
-        return np.unique(concrete(self.basis.kz, "TMatrixC cross widths")).size
+        """Number of distinct ``kz`` (traceable: each mode counts 1 / multiplicity)."""
+        kz = jnp.asarray(self.basis.kz)
+        same = kz[..., :, None] == kz[..., None, :]
+        return jnp.sum(1.0 / jnp.sum(same, -1), -1)
 
     @property
     def xw_ext_avg(self) -> jnp.ndarray:
@@ -661,12 +689,14 @@ def _plane_wave(kvec, pol, *, k0, basis, material, modetype, poltype):
 
 
 def _index_comp(basis, kpar, pol):
+    """Index of the mode ``(kpar, pol)``; for a K axis it must be the same for all K."""
     k1, k2 = (concrete(getattr(basis, n), "plane_wave") for n in ("k1", "k2"))
-    hit = (np.abs(k1 - kpar[0]) < 1e-14) & (np.abs(k2 - kpar[1]) < 1e-14)
-    hit &= basis.pol == pol
+    kp = np.asarray(kpar)
+    hit = (np.abs(k1 - kp[..., :1]) < 1e-14) & (np.abs(k2 - kp[..., 1:]) < 1e-14)
+    hit = np.all(np.atleast_2d(hit & (basis.pol == pol)), 0)
     idx = np.flatnonzero(hit)
     if idx.size == 0:
-        raise ValueError(f"mode {(*kpar, pol)} not in basis")
+        raise ValueError(f"mode {(*kp.T, pol)} not in basis (for all wave numbers)")
     return int(idx[0])
 
 
@@ -688,8 +718,8 @@ def _plane_wave_partial(kpar, pol, *, k0, basis, material, modetype, poltype):
             cols = [_index_comp(basis, kp, 1), _index_comp(basis, kp, 0)]
         kx, ky, kz = (k[..., cols] for k in kvecs)
         amp = _from_field(kx, ky, kz, pol, poltype)
-    match = (jnp.abs(kpar[0] - basis.k1) < 1e-14) & (
-        jnp.abs(kpar[1] - basis.k2) < 1e-14
+    match = (jnp.abs(kpar[..., :1] - basis.k1) < 1e-14) & (
+        jnp.abs(kpar[..., 1:] - basis.k2) < 1e-14
     )
     data = jnp.where(match, jnp.asarray(amp)[..., basis.pol], 0)
     return PhysicsArray(
@@ -704,7 +734,7 @@ def plane_wave(
 
     Args:
         kvec: Wave vector ``(3,)`` (direction) or tangential components ``(2,)``
-            (partial basis).
+            (partial basis), these also one per wave number ``(K, 2)``.
         pol: Polarization index (unit amplitude), two amplitudes, or the Cartesian
             electric field ``(3,)`` (longitudinal parts are dropped).
         k0: Vacuum wave number, scalar or ``(K,)``.
@@ -713,12 +743,13 @@ def plane_wave(
         modetype: Mode type (``"up"``/``"down"`` for partial bases).
         poltype: Polarization type.
     """
-    if len(kvec) == 2:
+    n = np.shape(kvec)[-1] if np.ndim(kvec) else 0
+    if n == 2:
         fn = _plane_wave_partial
-    elif len(kvec) == 3:
+    elif n == 3 and np.ndim(kvec) == 1:
         fn = _plane_wave
     else:
-        raise ValueError(f"invalid length of 'kvec': {len(kvec)}")
+        raise ValueError(f"invalid shape of 'kvec': {np.shape(kvec)}")
     return fn(
         kvec, pol, k0=k0, basis=basis, material=material, modetype=modetype,
         poltype=poltype,

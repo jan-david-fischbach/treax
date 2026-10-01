@@ -90,6 +90,10 @@ def mie_table(
         Complex ``(..., lmax + 1, 2, 2)``: ``[l, scattered helicity, incident
         helicity]`` (helicity index 0 negative, 1 positive), as treams.
     """
+    return _mie_table_jit(lmax, x, epsilon, mu, kappa)
+
+
+def _mie_table_core(lmax, x, epsilon, mu, kappa):
     x, epsilon, mu, kappa = (jnp.asarray(v) for v in (x, epsilon, mu, kappa))
     dtype = jnp.result_type(x.dtype, epsilon.dtype, mu.dtype, kappa.dtype, complex)
     n = x.shape[-1]
@@ -165,7 +169,8 @@ def mie(
     return jnp.take_along_axis(tab, idx, axis=-3)[..., 0, :, :]
 
 
-_mie_table_jit = jax.jit(mie_table, static_argnums=0)
+# one compiled program per (lmax, shapes) instead of op-by-op dispatch
+_mie_table_jit = jax.jit(_mie_table_core, static_argnums=0)
 
 
 def fresnel(ks: ArrayLike, kzs: ArrayLike, zs: ArrayLike) -> jnp.ndarray:
@@ -316,6 +321,10 @@ def mie_cyl_table(
         Complex ``(..., 2 mmax + 1, 2, 2)``: ``[m + mmax, scattered helicity,
         incident helicity]``, as treams.
     """
+    return _mie_cyl_table_jit(mmax, kz, k0, radii, epsilon, mu, kappa)
+
+
+def _mie_cyl_table_core(mmax, kz, k0, radii, epsilon, mu, kappa):
     radii, epsilon, mu, kappa = (jnp.asarray(v) for v in (radii, epsilon, mu, kappa))
     kz, k0 = jnp.asarray(kz), jnp.asarray(k0)
     n = radii.shape[-1]
@@ -360,7 +369,8 @@ def mie_cyl_table(
     return b @ inv
 
 
-_mie_cyl_table_jit = jax.jit(mie_cyl_table, static_argnums=0)
+# one compiled program per (lmax, shapes) instead of op-by-op dispatch
+_mie_cyl_table_jit = jax.jit(_mie_cyl_table_core, static_argnums=0)
 
 
 def mie_cyl(

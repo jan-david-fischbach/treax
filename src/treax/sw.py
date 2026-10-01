@@ -6,6 +6,7 @@ axis on ``k``, #44); ``periodic_to_pw``, ``periodic_to_cw`` and ``translate_peri
 (#45).
 """
 
+import functools
 import math
 
 import jax
@@ -364,6 +365,39 @@ def periodic_to_cw(
 def _lattice_coef(lo, mo, li, mi):
     """Static coefficients of treams' ``_transl_A_lattice``/``_transl_B_lattice``.
 
+    Gathered for the given modes from a table of all ``(l, m)`` pairs up to the
+    maximal degrees, which is computed once per pair of degrees (``lru_cache``).
+
+    Returns ``(ca, cb)``, each ``(n_out, n_in, Q)``.
+    """
+    lmax_o, lmax_i = int(lo.max()), int(li.max())
+    ca, cb = _lattice_coef_table(lmax_o, lmax_i)
+    io = (lo * lo + lo + mo)[:, None]
+    ii = (li * li + li + mi)[None, :]
+    return ca[io, ii], cb[io, ii]
+
+
+@functools.lru_cache(maxsize=32)
+def _lattice_coef_table(lmax_o, lmax_i):
+    """``_lattice_coef_modes`` for all ``(l, m)`` up to the degrees (index l^2+l+m)."""
+
+    def modes(lmax):
+        lm = [(l, m) for l in range(lmax + 1) for m in range(-l, l + 1)]  # noqa: E741
+        return np.array(lm).T
+
+    (lo, mo), (li, mi) = modes(lmax_o), modes(lmax_i)
+    ca, cb = _lattice_coef_modes(np.maximum(lo, 1), mo * (lo > 0), np.maximum(li, 1),
+                                 mi * (li > 0))  # fmt: skip
+    for c in (ca, cb):  # l = 0 has no vector waves
+        c[lo == 0] = 0
+        c[:, li == 0] = 0
+        c.flags.writeable = False
+    return ca, cb
+
+
+def _lattice_coef_modes(lo, mo, li, mi):
+    """Coefficients of treams' ``_transl_A_lattice``/``_transl_B_lattice`` per pair.
+
     Returns ``(ca, cb)``, each ``(n_out, n_in, Q)``: the translation coefficients
     are ``sum_q c[i, j, q] dlm[q]`` over the lattice sums ``dlm`` in treams' mode order
     ``q = p (p + 1) + m`` (``sw.pyx:363-421``).
@@ -427,8 +461,10 @@ def translate_periodic(
     parity ``A``/``B``).
 
     Args:
-        ks: Wave number, or one per polarization ``(2,)`` (helicity basis).
-        kpar: Bloch wave number (1d) or vector ``(2,)``/``(3,)``.
+        ks: Wave number, or one per polarization ``(2,)`` (helicity basis); a
+            ``(K, 1)`` or ``(K, 2)`` array evaluates all wave numbers in one call.
+        kpar: Bloch wave number (1d) or vector ``(2,)``/``(3,)``; with batched ``ks``
+            also one per wave number, ``(K,)`` or ``(K, d)``.
         a: Lattice constant or lattice vectors as rows.
         rs: Origins ``(n_pos, 3)`` of the destination modes.
         out: Static destination modes ``([pos,] l, m, pol)``.
@@ -438,7 +474,7 @@ def translate_periodic(
         eta: Ewald parameter (0: automatic).
 
     Returns:
-        Complex ``(n_out, n_in)``.
+        Complex ``(n_out, n_in)``, or ``(K, n_out, n_in)`` for batched ``ks``.
     """
     helicity = _poltype(poltype) == "helicity"
     in_ = out if in_ is None else in_
@@ -459,24 +495,32 @@ def translate_periodic(
     rs = jnp.atleast_2d(jnp.asarray(rs, float))
     rsin = jnp.atleast_2d(jnp.asarray(rsin, float))
     rsdiff = -rs[:, None, :] + rsin[None, :, :]  # (n_pos_out, n_pos_in, 3)
-    ks = jnp.reshape(jnp.asarray(ks), (-1,))
+    ks = jnp.asarray(ks)
+    batched = ks.ndim == 2  # (K, 1|2): one lattice sum call for all wave numbers
+    ks = ks if batched else jnp.reshape(ks, (1, -1))
     # equal wave numbers (achiral) share one lattice sum; traced ones are kept apart
-    two = ks.shape[0] == 2 and (
-        isinstance(ks, jax.core.Tracer) or not bool(np.all(np.asarray(ks)[0] == ks[1]))
+    two = ks.shape[-1] == 2 and (
+        isinstance(ks, jax.core.Tracer)
+        or not bool(np.all(np.asarray(ks)[:, 0] == np.asarray(ks)[:, 1]))
     )
     kpar = np.asarray(kpar, float)
-    dim = 1 if kpar.ndim == 0 else kpar.shape[-1]
+    dim = 1 if np.ndim(a) == 0 else np.shape(a)[0]
+    if kpar.ndim == (0 if dim == 1 else 1):
+        kpar_b = kpar
+    else:  # one kpar per wave number: (K,) or (K, d)
+        kpar_b = kpar.reshape(kpar.shape[:1] + (1, 1, 1) + kpar.shape[1:])
     pmax = int(lo.max() + li.max())
     table = getattr(lattice, _LSUM_TABLE[dim])
-    kk = ks if two else ks[:1]
-    kpar_b = kpar if dim == 1 else kpar
-    dl = table(pmax, kk[:, None, None], kpar_b, a, rsdiff, eta)  # (nk, n, m, L, M)
+    kk = ks if two else ks[:, :1]
+    # (K, nk, n, m, L, M)
+    dl = table(pmax, kk[:, :, None, None], kpar_b, a, rsdiff, eta)
     q_l = np.concatenate([np.full(2 * p + 1, p) for p in range(pmax + 1)])
     q_m = np.concatenate([np.arange(-p, p + 1) for p in range(pmax + 1)])
-    dl = dl[..., q_l, q_m + pmax]  # (nk, n, m, Q) in treams' mode order
+    dl = dl[..., q_l, q_m + pmax]  # (K, nk, n, m, Q) in treams' mode order
     ca, cb = _lattice_coef(lo, mo, li, mi)
     kidx = po if two else np.zeros_like(po)
-    d = dl[kidx[:, None], pos_o[:, None], pos_i[None, :], :]  # (n_out, n_in, Q)
-    amat = jnp.einsum("ijq,ijq->ij", ca, d)
-    bmat = jnp.einsum("ijq,ijq->ij", cb, d)
-    return _combine(amat, bmat, po[:, None], pi[None, :], helicity)
+    d = dl[:, kidx[:, None], pos_o[:, None], pos_i[None, :], :]  # (K, n_out, n_in, Q)
+    amat = jnp.einsum("ijq,kijq->kij", ca, d)
+    bmat = jnp.einsum("ijq,kijq->kij", cb, d)
+    res = _combine(amat, bmat, po[:, None], pi[None, :], helicity)
+    return res if batched else res[0]

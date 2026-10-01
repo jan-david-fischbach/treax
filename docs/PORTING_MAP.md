@@ -60,3 +60,9 @@ Update the status column in the PR that closes the issue.
 | `_smatrix.py` | `core/_smatrix.py` | [#59](https://github.com/jan-david-fischbach/treax/issues/59) [6.8] | ✅ (SMatrix, SMatrices as a PyTree: interface, propagation, slab, stack, from_array, batched Redheffer add, double, illuminate, tr, cd, periodic, bands_kz; chirality_density, poynting_avg_z) |
 | `io.py` | `io.py` | [#60](https://github.com/jan-david-fischbach/treax/issues/60) [6.9] | ✅ (save_hdf5/load_hdf5 with one K-batched TMatrix, round trip with treams files; `mesh_spheres` (gmsh) not ported) |
 | `ebcm.py` | — | [#61](https://github.com/jan-david-fischbach/treax/issues/61) [6.10] | won't do (deferred, out of scope for E6) |
+
+## examples
+
+| treams | treax | issue | status |
+|---|---|---|---|
+| `docs/examples/*.py` (14 scripts) | `examples/*.py` | [#63](https://github.com/jan-david-fischbach/treax/issues/63) [7.2] | ✅ (parity tests in `tests/examples/`, K-batched variants, timings in docs/benchmarks/e7.2.md) |

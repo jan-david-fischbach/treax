@@ -94,6 +94,15 @@ def _merge(name, a, b):
         return b
     if b is None or _equal(a, b):
         return a
+    # tangential wave vectors and lattices of different dimensions combine when they
+    # agree where both are defined (treams only warns here, util.py:298)
+    try:
+        if isinstance(a, WaveVector) and isinstance(b, WaveVector):
+            return a & b
+        if isinstance(a, Lattice) and isinstance(b, Lattice):
+            return a | b
+    except ValueError:
+        pass
     raise ValueError(f"incompatible '{name}' on contracted or aligned axes")
 
 
