@@ -15,8 +15,10 @@ uv run python benchmarks/run.py --quick --filter <case> \
 
 Add free-text notes (conclusions, caveats) below the generated table, paste the table
 into the PR description, and commit the `.md` (the JSON in `benchmarks/results/` is
-git-ignored; attach it to the PR if a later comparison needs it). Re-running on other
-hardware appends a new section rather than replacing the old one.
+git-ignored; attach it to the PR if a later comparison needs it). Running again with
+the same `--report` (other cases, other hardware) appends a new dated section below the
+existing ones and keeps the header. `--filter` can be repeated: a case runs if any of
+the substrings matches (`--filter special.erfc --filter special.wofz`).
 
 GPU benchmarks run locally (there is no GPU CI runner). On a machine with a CUDA GPU:
 

@@ -20,7 +20,7 @@ Per grid point the runner records:
   monotone, so on GPU it is an upper bound for the grid point.
 
 Usage:
-    uv run python benchmarks/run.py [--quick] [--filter SUBSTR] [--grid n=100,1e4]
+    uv run python benchmarks/run.py [--quick] [--filter SUBSTR ...] [--grid n=100,1e4]
         [--out results/x.json] [--report docs/benchmarks/<id>.md] [--no-treams]
     uv run python benchmarks/run.py --compare old.json new.json
         [--threshold 1.10] [--fail-on-regression]
@@ -413,21 +413,40 @@ def metadata() -> dict:
     return meta
 
 
-def format_report(meta: dict, records: Sequence[dict], title: str, cmd: str) -> str:
-    """Markdown reference report (for docs/benchmarks/<issue id>.md)."""
+def format_section(meta: dict, records: Sequence[dict], cmd: str) -> str:
+    """One run of the report: environment, command and the result table."""
     env = ", ".join(
         f"{k} {meta[k]}"
         for k in ("jax", "treams", "python", "machine", "cpu")
         if meta.get(k)
     )
     return (
-        f"# {title}\n\n"
-        f"- date: {meta['date']}\n"
-        f"- devices: {', '.join(meta['devices'])}\n"
+        f"## {meta['date']}, {', '.join(meta['devices'])}\n\n"
         f"- environment: {env}\n"
         f"- command: `{cmd}`\n\n"
         f"{format_table(records)}\n"
     )
+
+
+def format_report(meta: dict, records: Sequence[dict], title: str, cmd: str) -> str:
+    """New markdown report (docs/benchmarks/<issue id>.md) with one section."""
+    return f"# {title}\n\n{format_section(meta, records, cmd)}"
+
+
+def write_report(path, meta: dict, records: Sequence[dict], title: str, cmd: str):
+    """Write a new report, or append a section if ``path`` exists (keeps the header)."""
+    path = Path(path)
+    if path.exists():
+        old = path.read_text().rstrip("\n")
+        path.write_text(f"{old}\n\n{format_section(meta, records, cmd)}")
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(format_report(meta, records, title, cmd))
+
+
+def selected(name: str, filters: Sequence[str]) -> bool:
+    """Whether a case runs: no filter, or any filter is a substring of its name."""
+    return not filters or any(f in name for f in filters)
 
 
 # ------------------------------------------------------------------------------- CLI
@@ -437,7 +456,12 @@ def main(argv=None) -> int:
     """CLI entry point; returns the process exit code."""
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--quick", action="store_true", help="use each case's quick_grid")
-    p.add_argument("--filter", default="", help="substring of case names to run")
+    p.add_argument(
+        "--filter",
+        action="append",
+        default=[],
+        help="substring of case names to run (repeatable: a case runs if any matches)",
+    )
     p.add_argument(
         "--grid",
         nargs="+",
@@ -451,7 +475,11 @@ def main(argv=None) -> int:
     )
     p.add_argument("--no-treams", action="store_true", help="skip treams baseline")
     p.add_argument("--out", default=None, help="write JSON results here")
-    p.add_argument("--report", default=None, help="write a markdown report here")
+    p.add_argument(
+        "--report",
+        default=None,
+        help="write a markdown report here (an existing report gets a new section)",
+    )
     p.add_argument("--title", default=None, help="title for --report")
     p.add_argument(
         "--compare",
@@ -477,7 +505,7 @@ def main(argv=None) -> int:
     override = parse_grid_args(args.grid)
     records = []
     for case in load_cases():
-        if args.filter in case.name:
+        if selected(case.name, args.filter):
             records += run_case(
                 case,
                 case.points(args.quick, override),
@@ -498,7 +526,7 @@ def main(argv=None) -> int:
             ["python", "benchmarks/run.py", *(sys.argv[1:] if argv is None else argv)]
         )
         title = args.title or f"Benchmarks: {Path(args.report).stem}"
-        Path(args.report).write_text(format_report(meta, records, title, cmd))
+        write_report(args.report, meta, records, title, cmd)
     return 0
 
 
