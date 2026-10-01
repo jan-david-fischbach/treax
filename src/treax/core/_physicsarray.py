@@ -101,8 +101,27 @@ def _merge_axes(a: dict, b: dict) -> dict:
     return {n: _merge(n, a.get(n), b.get(n)) for n in NAMES}
 
 
+def _provably_equal(a, b) -> bool:
+    """Equal for sure: identical, equal strings/static bases or equal concrete values.
+
+    Unlike :func:`_equal` (used to *check* contractions, lenient for tracers), two
+    distinct traced values are not taken as equal, so reading an annotation gives the
+    same answer under ``jit`` as outside of it whenever the values differ.
+    """
+    if a is b:
+        return True
+    if a is None or b is None or isinstance(a, str) or isinstance(b, str):
+        return a == b
+    if isinstance(a, BasisSet):
+        return a.compatible(b)
+    try:
+        return bool(a == b)
+    except ValueError:
+        return False
+
+
 def _collapse(vals):
-    if vals and all(_equal(vals[0], v) for v in vals[1:]):
+    if vals and all(_provably_equal(vals[0], v) for v in vals[1:]):
         return vals[0]
     return vals
 
