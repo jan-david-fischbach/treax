@@ -59,4 +59,4 @@ Update the status column in the PR that closes the issue.
 | `_tmatrix.py` TMatrixC | `core/_tmatrix.py` | [#58](https://github.com/jan-david-fischbach/treax/issues/58) [6.7] | ✅ (cylinder with dispersive `(K,)` materials, cluster, interaction solves, from_array, xw_ext_avg, xw_sca_avg, xw, krhos, valid_points; shares the base with TMatrix) |
 | `_smatrix.py` | `core/_smatrix.py` | [#59](https://github.com/jan-david-fischbach/treax/issues/59) [6.8] | ✅ (SMatrix, SMatrices as a PyTree: interface, propagation, slab, stack, from_array, batched Redheffer add, double, illuminate, tr, cd, periodic, bands_kz; chirality_density, poynting_avg_z) |
 | `io.py` | `io.py` | [#60](https://github.com/jan-david-fischbach/treax/issues/60) [6.9] | ⬜ |
-| `ebcm.py` | `ebcm.py` | [#61](https://github.com/jan-david-fischbach/treax/issues/61) [6.10] | ⬜ |
+| `ebcm.py` | — | [#61](https://github.com/jan-david-fischbach/treax/issues/61) [6.10] | won't do (deferred, out of scope for E6) |
