@@ -209,7 +209,7 @@ class TestPhysicsArray:
         assert_allclose_c(
             eye, np.broadcast_to(np.eye(len(basis)), eye.shape), atol=1e-13
         )
-        assert tm.inv.modetype == ("regular", "singular")
+        assert tm.inv.modetypes == ("regular", "singular")
 
     @jit_variants
     def test_matmul_vector(self, variant, setup):
@@ -217,7 +217,7 @@ class TestPhysicsArray:
         tm = TMatrix.from_diagonal(toy_mie(basis, k0), k0, basis)
         inc = PhysicsArray(jnp.ones((K, len(basis))), k0, basis, "helicity", "regular")
         sca = variant(lambda t, v: t @ v)(tm, inc)
-        assert sca.modetype == ("singular",)
+        assert sca.modetypes == ("singular",)
         assert_allclose_c(sca.data, toy_mie(basis, k0), rtol=RTOL_TIGHT)
 
     def test_matmul_metadata_check(self, setup):
@@ -233,8 +233,11 @@ class TestPhysicsArray:
                 jnp.ones((K, len(other))), k0, other, "helicity", "regular"
             )
         # None acts as a wildcard (like a missing annotation in treams).
-        out = tm @ jnp.ones((K, len(basis)))
-        assert out.modetype == ("singular",)
+        out = tm @ PhysicsArray(jnp.ones((K, len(basis))))
+        assert out.modetypes == ("singular",)
+        # Plain arrays have no K axis (#54).
+        out = tm @ jnp.ones(len(basis))
+        assert out.shape == (len(basis),) and out.data.shape[0] == K
 
     def test_metadata_check_under_jit(self, setup):
         basis, k0, _ = setup
@@ -248,7 +251,7 @@ class TestPhysicsArray:
         c = toy_coupling(basis, k0)
         tm = TMatrix.from_diagonal(toy_mie(basis, k0), k0, basis)
         res = variant(lambda t, c: t.interacted(c))(tm, c)
-        assert res.modetype == ("singular", "regular")
+        assert res.modetypes == ("singular", "regular")
         a = np.eye(len(basis)) - np.asarray(tm.data) @ np.asarray(c.data)
         # rtol 1e-11: LU in XLA vs LAPACK via NumPy, condition number ~10.
         assert_allclose_c(res.data, np.linalg.solve(a, np.asarray(tm.data)), rtol=1e-11)
@@ -266,9 +269,9 @@ class TestPhysicsArray:
         sub = basis[[5, 0, 7]]
         out = variant(lambda t: t[sub, sub])(tm)
         chex.assert_shape(out.data, (K, 3, 3))
-        assert out.basis[0].modes == sub.modes
+        assert out.bases[0].modes == sub.modes
         assert_allclose_c(out.data, np.asarray(tm.data)[:, [5, 0, 7]][:, :, [5, 0, 7]])
-        assert_allclose_c(out.basis[0].positions, basis.positions)
+        assert_allclose_c(out.bases[0].positions, basis.positions)
 
     def test_vmap_over_positions(self, setup):
         basis, k0, rng = setup
