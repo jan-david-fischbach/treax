@@ -170,8 +170,9 @@ class _TMatrixBase(PhysicsArray):
             material=self.material, poltype=self.poltype, lattice=self.lattice,
             kpar=self.kpar,
         )  # fmt: skip
+        basis = changes.pop("basis", self.basis)
         kwargs.update(changes)
-        return type(self)(data, self.k0, self.basis, **kwargs)
+        return type(self)(data, self.k0, basis, **kwargs)
 
     # ------------------------------------------------------------- constructors
 
@@ -252,9 +253,14 @@ class _TMatrixBase(PhysicsArray):
         return self.ks[:, self.basis.pol]
 
     def __getitem__(self, key):
-        """A sub-basis selects the modes on both axes (_tmatrix.py:445)."""
+        """A sub-basis selects the modes on both axes (_tmatrix.py:445).
+
+        The result is a T-matrix of the same class in the sub-basis (other keys give
+        a :class:`PhysicsArray`).
+        """
         if isinstance(key, self._basis_cls):
-            key = (key, key)
+            sub = super().__getitem__((key, key))
+            return self._like(sub.data, basis=sub.bases[0])
         return super().__getitem__(key)
 
 
