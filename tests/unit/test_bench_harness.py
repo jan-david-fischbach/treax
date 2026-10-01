@@ -147,3 +147,23 @@ def test_compare_cli_exit_code(run, tmp_path):
     assert run.main(args) == 0
     assert run.main([*args, "--fail-on-regression"]) == 1
     assert run.main([*args, "--fail-on-regression", "--threshold", "3"]) == 0
+
+
+def test_selected_filters(run):
+    assert run.selected("special.erfc", [])
+    assert run.selected("special.erfc", ["wofz", "erfc"])
+    assert not run.selected("special.erfc", ["wofz"])
+
+
+def test_report_appends_section(run, tmp_path):
+    meta = dict(date="2026-10-02", devices=["cpu"], jax="0.11", python="3.13")
+    rec = []
+    path = tmp_path / "x.md"
+    run.write_report(path, meta, rec, "Benchmarks: x", "run.py --filter a")
+    run.write_report(
+        path, {**meta, "date": "2026-10-03"}, rec, "ignored", "run.py --filter b"
+    )
+    text = path.read_text()
+    assert text.startswith("# Benchmarks: x\n") and "ignored" not in text
+    assert text.count("\n## ") == 2
+    assert "--filter a" in text and "--filter b" in text
