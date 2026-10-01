@@ -26,7 +26,8 @@ Dependencies point strictly downwards. Lower layers never import higher ones.
 * Layer 3 objects store `k0` with shape `(K,)`. Materials store ε, μ, κ with shape `(K,)` or as
   scalars (dispersion). Matrices are `(K, N, N)`. `jnp.linalg.solve` and `@` batch over `K`
   natively.
-* Large `K` is processed in chunks with `jax.lax.map(f, ks, batch_size=...)` to bound memory.
+* Large `K` is processed in chunks with `treax.map_k(f, k0, ..., batch_size=...)` (a Python
+  loop eagerly, `jax.lax.map` under `jit`) to bound memory; see docs/performance.md.
 
 ### 2. Static structure, dynamic data
 
