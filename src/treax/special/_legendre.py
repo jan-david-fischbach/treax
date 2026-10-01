@@ -96,7 +96,8 @@ def _coeffs(lmax: int, normalized: bool):
             + np.vectorize(lgamma)(np.maximum(lf - m + 1, 1))
             - np.vectorize(lgamma)(np.maximum(lf + m + 1, 1))
         )
-    norm = np.where(l >= am, np.exp(lognorm), 0.0)
+    with np.errstate(over="ignore"):  # entries beyond float64 are masked below
+        norm = np.where(l >= am, np.exp(lognorm), 0.0)
     return c, A, B, norm
 
 
