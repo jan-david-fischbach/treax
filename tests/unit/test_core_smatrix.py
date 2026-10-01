@@ -146,3 +146,16 @@ class TestOracle:
                 np.testing.assert_allclose(
                     sm[i, j].data[0], np.asarray(ref[i, j]), rtol=1e-7, atol=1e-9
                 )
+
+
+def test_tr_jit_equals_eager():
+    # regression: under jit the two side materials are tracers and must not be taken
+    # as equal when reading SMatrices.material (found by the #64 gradient checks)
+    b = treax.PlaneWaveBasisByComp.default([[0.2, 0.1]])
+
+    def f(d):
+        sm = SMatrices.slab(d, b, 1.3, [1.0, 2.25 + 0.1j, 1.2])
+        ill = treax.plane_wave([0.2, 0.1], [1, 0.5j], k0=1.3, basis=b, material=1)
+        return jnp.stack(sm.tr(ill))
+
+    np.testing.assert_allclose(jax.jit(f)(0.5), f(0.5), rtol=1e-13)

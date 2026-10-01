@@ -73,6 +73,18 @@ class TestAnnotations:
         assert p.modetype == ("regular", "singular")
         assert PhysicsArray(jnp.ones((1, 2, 2)), modetype="up").modetype == "up"
 
+    def test_collapse_under_jit(self):
+        def f(e1, e2):
+            p = PhysicsArray(
+                jnp.ones((1, 2, 2)), material=(treax.Material(e1), treax.Material(e2))
+            )
+            assert isinstance(p.material, tuple)  # traced and distinct: not collapsed
+            same = PhysicsArray(jnp.ones((1, 2, 2)), material=treax.Material(e1))
+            assert isinstance(same.material, treax.Material)  # identical object
+            return p.data
+
+        jax.jit(f)(2.0, 3.0)
+
     def test_casts(self):
         p = PhysicsArray(
             jnp.ones((1, 2)), material=(4, 1, 0), lattice=1.5, kpar=[0.1, 0.2]
