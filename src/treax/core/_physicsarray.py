@@ -279,6 +279,8 @@ class PhysicsArray(eqx.Module):
         contracted axis that the other operand lacks on all of its axes is passed on to
         the result, as in treams (_core.py:1298).
         """
+        if getattr(other, "_is_operator", False):
+            return NotImplemented  # Operator.__rmatmul__ (util.py:1107)
         if not isinstance(other, PhysicsArray):
             return self._matmul_plain(jnp.asarray(other), right=True)
         _merge_axes(self._axes(-1), other._axes(0))
