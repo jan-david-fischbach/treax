@@ -23,9 +23,20 @@ untagged commits build `0.0.1.devN+g<hash>`.
    ```
 
 3. Tag and push: `git tag -a v0.1.0 -m "treax 0.1.0" && git push origin v0.1.0`.
-4. The `Release` workflow builds the sdist and wheel, checks them, runs the test suite
-   against the built wheel and, after approval of the `pypi` environment, uploads them
-   with trusted publishing (`uv publish`). Then create the GitHub release from the tag.
+4. The `Release` workflow builds the sdist and wheel, checks them and runs the test
+   suite against the built wheel; the result is the `dist` artifact. A tag push never
+   uploads to PyPI.
+5. GitHub release with the archives (pip installable from the release URL):
+
+   ```bash
+   gh run download <run-id> -n dist -D dist-release
+   gh release create v0.1.0 dist-release/* --title "treax 0.1.0" --notes-file <notes>
+   pip install https://github.com/jan-david-fischbach/treax/releases/download/v0.1.0/treax-0.1.0-py3-none-any.whl
+   ```
+
+6. PyPI (optional, separate): run the `Release` workflow manually on the tag with
+   `publish_pypi` checked. It rebuilds, tests and, after approval of the `pypi`
+   environment, uploads with trusted publishing (`uv publish`).
 
 Manual alternative (API token): `uv build && uv publish --token <pypi-token>`.
 
