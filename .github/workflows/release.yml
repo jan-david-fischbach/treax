@@ -1,9 +1,17 @@
 name: Release
-# Runs only when the maintainer pushes a version tag (see RELEASING.md). The upload
-# job needs the `pypi` environment (approval) and PyPI trusted publishing.
+# A version tag (see RELEASING.md) builds and tests the sdist and wheel and keeps them as
+# the `dist` artifact (attached to the GitHub release). Uploading to PyPI is a separate,
+# manual step: run this workflow by hand ("Run workflow", on the tag) with
+# `publish_pypi`; it needs the `pypi` environment and PyPI trusted publishing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_pypi:
+        description: "Upload the built sdist and wheel to PyPI"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +46,8 @@ jobs:
 
   publish:
     needs: build
+    # never on a tag push: only a manual run with publish_pypi uploads to PyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi
     runs-on: [self-hosted, treax]
     environment: pypi
     permissions:
