@@ -102,14 +102,19 @@ def periodic_to_pw(
     m: ArrayLike,
     polcw: ArrayLike,
     a: ArrayLike,
+    direction: int | None = None,
 ) -> jnp.ndarray:
     """Coefficient of a 1d periodic array of cylindrical waves as plane waves.
 
     Port of ``treams.cw.periodic_to_pw`` (``cw.pyx:318-335``):
     ``2 ((-i kx + ky) / k_rho)^m / (|a| ky)`` (``(-i)^m`` for ``k_rho = 0``) for equal
     polarizations and ``kz``, 0 otherwise. As treams, ``ky = 0`` is replaced by
-    ``1e-20 + 1e-20 i`` and ``ky`` is taken with ``Im ky >= 0`` (``Re ky > 0`` if
-    real).
+    ``1e-20 + 1e-20 i``. In the denominator ``ky`` is taken with ``Im ky >= 0``
+    (``Re ky > 0`` if real), as treams, or, with ``direction`` given, as
+    ``direction * ky``: treaaams drops that flip (``030-cw-kys-noflip``) so that the
+    coefficients continue analytically to complex frequencies; the direction (1 for up,
+    -1 for down going plane waves, as treaaams' ``sw.periodic_to_pw``) keeps treams'
+    values on the real axis (D45).
 
     Args:
         kx: x component of the plane wave.
@@ -120,6 +125,7 @@ def periodic_to_pw(
         m: Static order(s).
         polcw: Polarization of the cylindrical waves.
         a: Lattice constant.
+        direction: ``None`` (treams' flip), 1 (up) or -1 (down).
 
     Returns:
         Complex array with the broadcast shape of all arguments.
@@ -128,9 +134,12 @@ def periodic_to_pw(
     kx = jnp.asarray(kx)
     ky = jnp.asarray(ky).astype(complex)
     krho = jnp.sqrt(kx * kx + ky * ky)
-    kys = jnp.where(ky == 0, 1e-20 + 1e-20j, ky)
-    flip = (jnp.imag(kys) < 0) | ((jnp.imag(kys) == 0) & (jnp.real(kys) < 0))
-    kys = jnp.where(flip, -kys, kys)
+    if direction is None:
+        kys = jnp.where(ky == 0, 1e-20 + 1e-20j, ky)
+        flip = (jnp.imag(kys) < 0) | ((jnp.imag(kys) == 0) & (jnp.real(kys) < 0))
+        kys = jnp.where(flip, -kys, kys)
+    else:
+        kys = jnp.where(ky == 0, 1e-20 + 1e-20j, ky * direction)
     zero = krho == 0
     phase = jnp.where(
         zero, (-1j) ** m, ((-1j * kx + ky) / jnp.where(zero, 1, krho)) ** m

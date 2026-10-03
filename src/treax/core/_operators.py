@@ -707,10 +707,12 @@ def _pw_sw_expand(
     if modetype is None and isinstance(to_basis, PlaneWaveBasisByComp):
         modetype = "up"
     kvecs = to_basis.kvecs(k0, material, modetype)
+    # treaaams 040-sw-to-pw-dir; unit vector bases (modetype None) carry the sign (D45)
+    direction = {"up": 1, "down": -1}.get(modetype)
     res = _source_shift(kvecs, basis) * sw.periodic_to_pw(
         *(_col(k) for k in kvecs), to_basis.pol[:, None],
         basis.l[None, :], basis.m[None, :], basis.pol[None, :],
-        Lattice(lattice, "xy").volume, poltype=poltype,
+        Lattice(lattice, "xy").volume, poltype=poltype, direction=direction,
     )  # fmt: skip
     return PhysicsArray(
         _masked(res, where), k0, (to_basis, basis), poltype, (modetype, "singular"),
@@ -764,9 +766,11 @@ def _pw_cw_expand(basis, to_basis, k0, lattice, kpar, material, modetype, where)
         modetype = "up"
     kpar = WaveVector(tuple(kpar), "x") if len(kpar) == 1 else WaveVector(tuple(kpar))
     kvecs = to_basis.kvecs(k0, material, modetype)
+    direction = {"up": 1, "down": -1}.get(modetype)  # as for spherical waves (D45)
     res = _source_shift(kvecs, basis) * cw.periodic_to_pw(
         *(_col(k) for k in kvecs), to_basis.pol[:, None],
         _row(basis.kz), basis.m[None, :], basis.pol[None, :], lattice.volume,
+        direction=direction,
     )  # fmt: skip
     return PhysicsArray(
         _masked(res, where), k0, (to_basis, basis), modetype=(modetype, "singular"),
