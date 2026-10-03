@@ -7,9 +7,10 @@ derivative of treams for complex frequencies. The defaults reproduce treams;
 analytically from the real axis into the lower half of the complex frequency plane
 (resonances). Angles are in radians.
 
-The values are read when a function is traced: set them before the first call of a
-jitted program (or clear the caches with ``jax.clear_caches()``). treax's own jitted
-kernels take them as static arguments, so they are always current.
+The values are read when a function is traced: in your own jitted programs set them
+before the first call (or clear the caches with ``jax.clear_caches()``). treax's own
+jitted kernels take them (:func:`snapshot`) as static arguments, so a change takes
+effect at their next call.
 
 Two angle conventions are in use, as in treaaams:
 
@@ -66,6 +67,14 @@ _TREAAAMS = {
     "BRANCH_CUT_SQRT_MIE_N": -math.pi,
     "BRANCH_CUT_SQRT_MIE_Z": -math.pi,
 }
+
+
+def snapshot() -> tuple:
+    """All branch cut settings, hashable (a static argument of jitted kernels)."""
+    return (
+        BRANCH_CUT_SQRT_KZ, BRANCH_CUT_INCGAMMA, BRANCH_CUT_CPOW, BRANCH_CUT_SQRT_MIE_N,
+        BRANCH_CUT_SQRT_MIE_Z, SINGULARITY_REDINCGAMMA, SINGULARITY_THRESH_REDINCGAMMA,
+    )  # fmt: skip
 
 
 def complex_frequency(enable: bool = True) -> None:

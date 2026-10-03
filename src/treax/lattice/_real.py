@@ -30,6 +30,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 
+from treax import _config
 from treax.special import intkambe_table, sph_harm_table
 
 from ._ewald import ewald_eta
@@ -309,8 +310,9 @@ def _core(fn):
     return fn
 
 
-@functools.partial(jax.jit, static_argnums=(0, 1, 2))
-def _run_jit(name, lmax, n, k, eta, kpar, a, r):
+@functools.partial(jax.jit, static_argnums=(0, 1, 2, 8))
+def _run_jit(name, lmax, n, k, eta, kpar, a, r, config=None):
+    # ``config``: the branch cut settings read while tracing, as part of the cache key
     return _CORES[name](lmax, n, k, eta, kpar, a, r)
 
 
@@ -324,7 +326,7 @@ def _run(name, lmax, n, k, eta, kpar, a, r):
             functools.partial(_run_jit, name, lmax, n), k, eta, kpar, a, r
         )
         return jnp.zeros(out.shape, out.dtype)
-    return _run_jit(name, lmax, n, k, eta, kpar, a, r)
+    return _run_jit(name, lmax, n, k, eta, kpar, a, r, _config.snapshot())
 
 
 @_core

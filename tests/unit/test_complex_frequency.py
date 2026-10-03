@@ -577,3 +577,24 @@ class TestSMatrix:
         d_re = (self._interface(k0 + h) - self._interface(k0 - h)) / (2 * h)
         d_im = (self._interface(k0 + 1j * h) - self._interface(k0 - 1j * h)) / (2j * h)
         assert _rel(d_im, d_re) < 1e-5
+
+
+def test_config_switch_after_compilation():
+    """The jitted lattice kernels see a changed configuration (static argument)."""
+
+    def jump():
+        def f(k0):
+            sph = TMatrix.sphere(2, k0, 0.3, [4.0, 1.0])
+            return sph.latticeinteraction.solve(
+                treax.Lattice.square(1.0), [0.1, 0.0]
+            ).data[0]
+
+        return _rel(f(4.0 + 1e-9j), f(4.0 - 1e-9j))
+
+    before = jump()
+    config.complex_frequency()
+    try:
+        during = jump()
+    finally:
+        config.complex_frequency(False)
+    assert before > 0.1 and during < 1e-6 and jump() == pytest.approx(before)
