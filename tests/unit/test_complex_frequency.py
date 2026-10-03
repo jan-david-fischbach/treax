@@ -2,9 +2,10 @@
 
 treaaams (https://github.com/jan-david-fischbach/treaaams) patches treams for complex
 frequencies; treax ports its changeset behind ``treax.config`` (defaults: treams). The
-tests check the configuration, the ported kernels against treaaams (live oracle,
-marker ``treaaams``) and the analytic continuation of the T-matrices into the lower
-half of the frequency plane, including the deliberate deviations D43-D45.
+tests check the configuration, the ported kernels against treaaams (live oracle
+in a separate process, marker ``treaaams``) and the analytic continuation of the
+T-matrices into the lower half of the frequency plane, including the deliberate
+deviations D43-D45.
 """
 
 import math
@@ -20,6 +21,19 @@ from treax import TMatrix, TMatrixC, config, lattice, misc, special
 POS = np.array([[0.0, 0.0, 0.0], [300.0, 50.0, 0.0], [-200.0, 400.0, 0.0]])
 EPS = [16 + 0.2j, 3.0]
 K0S = [0.0127 + 1e-3j, 0.0127 - 1e-4j, 0.0127 - 3e-3j]
+
+
+@pytest.fixture(autouse=True, scope="class")
+def _clear_jax_caches_per_class():
+    """Drop the compiled executables after each class, not only after the module.
+
+    This module compiles many large programs (lattice sums, clusters, for both
+    branch cut configurations). Kept alive in one process until the module ends,
+    they crashed XLA's compiler (``backend_compile_and_load``) on CI, as described
+    for the whole suite in ``tests/conftest.py``.
+    """
+    yield
+    jax.clear_caches()
 
 
 @pytest.fixture
@@ -51,10 +65,11 @@ class TestConfig:
         assert config.BRANCH_CUT_CPOW == -math.pi / 2
         assert config.BRANCH_CUT_SQRT_MIE_N == config.BRANCH_CUT_SQRT_MIE_Z == -math.pi
 
-    def test_preset_matches_treaaams(self, complex_frequency):
-        cfg = pytest.importorskip("treaaams.config")
+    @pytest.mark.treaaams
+    def test_preset_matches_treaaams(self, complex_frequency, treaaams):
         # the cdef values are not visible from Python; the Python ones are
-        assert config.BRANCH_CUT_SQRT_KZ == pytest.approx(cfg.BRANCH_CUT_SQRT_KZ)
+        ref = treaaams.attr("config.BRANCH_CUT_SQRT_KZ")
+        assert config.BRANCH_CUT_SQRT_KZ == pytest.approx(ref)
 
     def test_setters(self):
         names = [n for n in dir(config) if n.startswith("set_")]
@@ -192,7 +207,7 @@ class TestWaveVecZ:
         kx = np.array([0.2, 0.9, 2.5])
         np.testing.assert_allclose(
             misc.wave_vec_z(kx, 0.1, k),
-            treaaams.misc.wave_vec_z(kx, 0.1, k),
+            treaaams.call("misc.wave_vec_z", kx, 0.1, k),
             rtol=1e-14,
         )
 
@@ -254,11 +269,11 @@ class TestIncgamma:
     @pytest.mark.treaaams
     @pytest.mark.parametrize("n", [-2.5, -1.5, -0.5, 0.5, 1.5])
     def test_vs_treaaams(self, complex_frequency, treaaams, n):
-        ref = treaaams.special.incgamma(n, self.Z)
+        ref = treaaams.call("special.incgamma", n, self.Z)
         np.testing.assert_allclose(special.incgamma(n, self.Z), ref, rtol=1e-11)
         np.testing.assert_allclose(
             special.unshifted_incgamma(n, self.Z),
-            treaaams.special.unshifted_incgamma(n, self.Z),
+            treaaams.call("special.unshifted_incgamma", n, self.Z),
             rtol=1e-11,
         )
 
@@ -266,7 +281,7 @@ class TestIncgamma:
     def test_treaaams_integer_nan(self, complex_frequency, treaaams):
         """D43: treaaams gives NaN for integer n <= 0 at every complex z."""
         z = np.array([-2 + 0.5j, 1 + 1j])
-        assert np.isnan(treaaams.special.incgamma(-1, z)).all()
+        assert np.isnan(treaaams.call("special.incgamma", -1, z)).all()
         assert np.isfinite(special.incgamma(-1, z)).all()
 
 
@@ -285,20 +300,16 @@ class TestMie:
     def test_sphere_vs_treaaams(self, complex_frequency, treaaams, k0):
         mats = [4 + 0.1j, 2.0, 1.0]
         tm = TMatrix.sphere(3, k0, [0.6, 1.0], mats)
-        ref = treaaams.TMatrix.sphere(
-            3, k0, [0.6, 1.0], [treaaams.Material(m) for m in mats]
-        )
-        assert _rel(tm.data[0], np.asarray(ref)) < 1e-12
+        ref = treaaams.sphere(3, k0, [0.6, 1.0], mats)
+        assert _rel(tm.data[0], ref) < 1e-12
 
     @pytest.mark.treaaams
     @pytest.mark.parametrize("k0", K0S + [0.0127])
     @pytest.mark.parametrize("kz", [0.0, 0.002])
     def test_cylinder_vs_treaaams(self, complex_frequency, treaaams, k0, kz):
         tm = TMatrixC.cylinder([kz], 2, k0, [30.0, 55.0], [9.0, *EPS])
-        ref = treaaams.TMatrixC.cylinder(
-            [kz], 2, k0, [30.0, 55.0], [treaaams.Material(m) for m in [9.0, *EPS]]
-        )
-        assert _rel(tm.data[0], np.asarray(ref)) < 1e-11
+        ref = treaaams.cylinder([kz], 2, k0, [30.0, 55.0], [9.0, *EPS])
+        assert _rel(tm.data[0], ref) < 1e-11
 
     def test_kz_complex(self):
         tm = TMatrixC.cylinder([0.001 + 1e-4j], 1, 0.0127, 55.0, EPS)
@@ -382,27 +393,17 @@ class TestClusters:
         )
 
     @pytest.mark.treaaams
-    @pytest.mark.parametrize("make,name", [(_sphere_cluster, "TMatrix")])
     @pytest.mark.parametrize("k0", K0S)
-    def test_sphere_cluster_vs_treaaams(
-        self, complex_frequency, treaaams, make, name, k0
-    ):
-        ref_cls = getattr(treaaams, name)
-        sph = ref_cls.sphere(2, k0, 55.0, [treaaams.Material(m) for m in EPS])
-        ref = ref_cls.cluster([sph] * 3, POS).interaction.solve()
-        assert _rel(make(k0), np.asarray(ref)) < 1e-11
+    def test_sphere_cluster_vs_treaaams(self, complex_frequency, treaaams, k0):
+        ref = treaaams.sphere_cluster(2, k0, 55.0, EPS, POS)
+        assert _rel(_sphere_cluster(k0), ref) < 1e-11
 
     @pytest.mark.treaaams
     def test_cylinder_cluster_vs_treaaams(self, complex_frequency, treaaams):
         """Upper half plane: equal. Lower half: treaaams flips krho (D44)."""
 
         def ref(k0):
-            cyl = treaaams.TMatrixC.cylinder(
-                [0], 1, k0, 55.0, [treaaams.Material(m) for m in EPS]
-            )
-            return np.asarray(
-                treaaams.TMatrixC.cluster([cyl] * 3, POS).interaction.solve()
-            )
+            return treaaams.cylinder_cluster(1, k0, 55.0, EPS, POS)
 
         assert _rel(_cylinder_cluster(K0S[0]), ref(K0S[0])) < 1e-11
         assert _rel(ref(0.0127 + 1e-10j), ref(0.0127 - 1e-10j)) > 0.1
@@ -437,7 +438,7 @@ class TestLattice:
         a, kpar, r = args
         modes = self._modes(name)
         ours = np.asarray(getattr(lattice, name)(*modes, k[:, None], kpar, a, r))
-        ref = getattr(treaaams.lattice, name)(*modes, k[:, None], kpar, a, r, 0)
+        ref = treaaams.call(f"lattice.{name}", *modes, k[:, None], kpar, a, r, 0)
         ok = np.isfinite(ref)  # treaaams' integer-order NaN (D43)
         assert np.all(np.isfinite(ours))
         scale = np.abs(np.where(ok, ref, 0)).max(axis=1, keepdims=True)
@@ -547,7 +548,9 @@ class TestPeriodicToPw:
         ours = treax.sw.periodic_to_pw(
             *args, *rest, poltype=poltype, direction=direction
         )
-        ref = treaaams.sw.periodic_to_pw(*args, direction, *rest, poltype=poltype)
+        ref = treaaams.call(
+            "sw.periodic_to_pw", *args, direction, *rest, poltype=poltype
+        )
         np.testing.assert_allclose(ours, ref, rtol=1e-13)
 
     @pytest.mark.treaaams
@@ -557,7 +560,7 @@ class TestPeriodicToPw:
             args = (0.2, ky, 0.0, 0, 0.0, 2, 0, 1.3)
             np.testing.assert_allclose(
                 treax.cw.periodic_to_pw(*args, direction=1),
-                treaaams.cw.periodic_to_pw(*args),
+                treaaams.call("cw.periodic_to_pw", *args),
                 rtol=1e-13,
             )
 

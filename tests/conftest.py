@@ -97,9 +97,16 @@ def treams():
 def treaaams():
     """treaaams (treams for complex frequencies) as live reference oracle.
 
-    Tests must be marked ``treaaams``.
+    Runs in a separate process (:mod:`treax.testing.treaaams_oracle`: its compiled
+    extension corrupts memory). Tests must be marked ``treaaams``.
     """
-    return pytest.importorskip("treaaams")
+    if importlib.util.find_spec("treaaams") is None:
+        pytest.skip("treaaams not installed")
+    from treax.testing.treaaams_oracle import Oracle
+
+    oracle = Oracle()
+    yield oracle
+    oracle.close()
 
 
 @pytest.fixture(scope="session")
