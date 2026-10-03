@@ -11,7 +11,9 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 
+from treax import _config
 from treax.special import (
+    angled_sqrt,
     hankel1_d_table,
     hankel1_table,
     jv_d_table,
@@ -90,10 +92,15 @@ def mie_table(
         Complex ``(..., lmax + 1, 2, 2)``: ``[l, scattered helicity, incident
         helicity]`` (helicity index 0 negative, 1 positive), as treams.
     """
-    return _mie_table_jit(lmax, x, epsilon, mu, kappa)
+    return _mie_table_jit(lmax, x, epsilon, mu, kappa, *_mie_cuts())
 
 
-def _mie_table_core(lmax, x, epsilon, mu, kappa):
+def _mie_cuts():
+    """Branch cuts of ``sqrt(eps mu)`` and ``sqrt(mu / eps)`` (treaaams' config)."""
+    return _config.BRANCH_CUT_SQRT_MIE_N, _config.BRANCH_CUT_SQRT_MIE_Z
+
+
+def _mie_table_core(lmax, x, epsilon, mu, kappa, cut_n=-np.pi, cut_z=-np.pi):
     x, epsilon, mu, kappa = (jnp.asarray(v) for v in (x, epsilon, mu, kappa))
     dtype = jnp.result_type(x.dtype, epsilon.dtype, mu.dtype, kappa.dtype, complex)
     n = x.shape[-1]
@@ -107,8 +114,9 @@ def _mie_table_core(lmax, x, epsilon, mu, kappa):
         jnp.broadcast_to(v, batch + (n + 1,)).astype(dtype)
         for v in (epsilon, mu, kappa)
     )
-    nr = jnp.sqrt(eps * mu)
-    z = jnp.sqrt(mu / eps)
+    # treaaams: configurable cuts (``BRANCH_CUT_SQRT_MIE_N/Z``), complex size parameters
+    nr = angled_sqrt(eps * mu, cut_n)
+    z = angled_sqrt(mu / eps, cut_z)
     m = None
     for i in range(n):
         xi = x[..., i]
@@ -162,7 +170,9 @@ def mie(
     if not np.all(l == np.round(l)) or np.any(l < 0):
         raise ValueError("l must be a non-negative integer")
     l = l.astype(np.int64)  # noqa: E741
-    tab = _mie_table_jit(int(np.max(l)) if l.size else 0, x, epsilon, mu, kappa)
+    tab = _mie_table_jit(
+        int(np.max(l)) if l.size else 0, x, epsilon, mu, kappa, *_mie_cuts()
+    )
     shape = jnp.broadcast_shapes(l.shape, tab.shape[:-3])
     tab = jnp.broadcast_to(tab, shape + tab.shape[-3:])
     idx = jnp.asarray(np.broadcast_to(l, shape))[..., None, None, None]
@@ -170,7 +180,7 @@ def mie(
 
 
 # one compiled program per (lmax, shapes) instead of op-by-op dispatch
-_mie_table_jit = jax.jit(_mie_table_core, static_argnums=0)
+_mie_table_jit = jax.jit(_mie_table_core, static_argnums=(0, 5, 6))
 
 
 def fresnel(ks: ArrayLike, kzs: ArrayLike, zs: ArrayLike) -> jnp.ndarray:
@@ -265,7 +275,7 @@ def fresnel(ks: ArrayLike, kzs: ArrayLike, zs: ArrayLike) -> jnp.ndarray:
     )
 
 
-def _fill_cyl(mmax, kz, ks, rho, z, innermost):
+def _fill_cyl(mmax, kz, ks, rho, z, innermost, cut=-np.pi):
     """Field matrix ``(..., M, 4, ncol)`` of one medium at radius ``rho``.
 
     Port of ``_fill_cyl``/``_fill_cyl_init`` (``coeffs.pyx:451-494``): rows are the
@@ -274,7 +284,8 @@ def _fill_cyl(mmax, kz, ks, rho, z, innermost):
     waves of helicity 0 and 1. ``ks (..., 2)``, ``kz``, ``rho``, ``z (...)``.
     """
     ms = np.arange(-mmax, mmax + 1)
-    krho = jnp.sqrt(ks * ks - kz[..., None] ** 2 + 0j)  # (..., 2)
+    # treaaams: cut of k_rho along ``BRANCH_CUT_SQRT_MIE_N`` (treams: csqrt)
+    krho = angled_sqrt(ks * ks - kz[..., None] ** 2 + 0j, cut)  # (..., 2)
     x = krho * rho[..., None]
     cols_j, cols_h = [], []
     for i in (0, 1):
@@ -321,10 +332,12 @@ def mie_cyl_table(
         Complex ``(..., 2 mmax + 1, 2, 2)``: ``[m + mmax, scattered helicity,
         incident helicity]``, as treams.
     """
-    return _mie_cyl_table_jit(mmax, kz, k0, radii, epsilon, mu, kappa)
+    return _mie_cyl_table_jit(
+        mmax, kz, k0, radii, epsilon, mu, kappa, _config.BRANCH_CUT_SQRT_MIE_N
+    )
 
 
-def _mie_cyl_table_core(mmax, kz, k0, radii, epsilon, mu, kappa):
+def _mie_cyl_table_core(mmax, kz, k0, radii, epsilon, mu, kappa, cut=-np.pi):
     radii, epsilon, mu, kappa = (jnp.asarray(v) for v in (radii, epsilon, mu, kappa))
     kz, k0 = jnp.asarray(kz), jnp.asarray(k0)
     n = radii.shape[-1]
@@ -345,13 +358,15 @@ def _mie_cyl_table_core(mmax, kz, k0, radii, epsilon, mu, kappa):
     nr = jnp.sqrt(eps * mu)
     ks = k0[..., None, None] * jnp.stack([nr - kap, nr + kap], -1)  # (..., n+1, 2)
     zs = jnp.sqrt(mu / eps)
-    res = _fill_cyl(mmax, kz, ks[..., 0, :], radii[..., 0], zs[..., 0], True)
+    res = _fill_cyl(mmax, kz, ks[..., 0, :], radii[..., 0], zs[..., 0], True, cut)
     for i in range(n):
         if i:
-            inner = _fill_cyl(mmax, kz, ks[..., i, :], radii[..., i], zs[..., i], False)
+            inner = _fill_cyl(
+                mmax, kz, ks[..., i, :], radii[..., i], zs[..., i], False, cut
+            )
             res = inner @ res
         outer = _fill_cyl(
-            mmax, kz, ks[..., i + 1, :], radii[..., i], zs[..., i + 1], False
+            mmax, kz, ks[..., i + 1, :], radii[..., i], zs[..., i + 1], False, cut
         )
         res = jnp.linalg.solve(outer, res)
     a, b = res[..., :2, :], res[..., 2:, :]
@@ -370,7 +385,7 @@ def _mie_cyl_table_core(mmax, kz, k0, radii, epsilon, mu, kappa):
 
 
 # one compiled program per (lmax, shapes) instead of op-by-op dispatch
-_mie_cyl_table_jit = jax.jit(_mie_cyl_table_core, static_argnums=0)
+_mie_cyl_table_jit = jax.jit(_mie_cyl_table_core, static_argnums=(0, 7))
 
 
 def mie_cyl(
@@ -404,7 +419,9 @@ def mie_cyl(
         raise ValueError("m must be integer")
     m = m.astype(np.int64)
     mmax = int(np.max(np.abs(m))) if m.size else 0
-    tab = _mie_cyl_table_jit(mmax, kz, k0, radii, epsilon, mu, kappa)
+    tab = _mie_cyl_table_jit(
+        mmax, kz, k0, radii, epsilon, mu, kappa, _config.BRANCH_CUT_SQRT_MIE_N
+    )
     shape = jnp.broadcast_shapes(m.shape, tab.shape[:-3])
     tab = jnp.broadcast_to(tab, shape + tab.shape[-3:])
     idx = jnp.asarray(np.broadcast_to(m + mmax, shape))[..., None, None, None]
