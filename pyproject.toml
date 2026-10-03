@@ -39,7 +39,7 @@ test = [
 ]
 # treams is the reference oracle. Only needed to (re)generate golden data or run
 # `-m oracle` tests; CI runs from the golden files in tests/golden/.
-oracle = ["treams>=0.4", "scipy<1.17"]
+oracle = ["treams>=0.4", "scipy<1.17", "treaaams>=0.4.6rc5"]
 io = ["h5py"]
 bench = ["pytest-benchmark", "tabulate"]
 cuda = ["jax[cuda12]>=0.10"]
@@ -81,6 +81,7 @@ addopts = "-ra --strict-markers"
 markers = [
     "slow: long-running tests (run with --runslow)",
     "oracle: requires the treams package (live comparison instead of golden files)",
+    "treaaams: requires treaaams (complex frequencies; live comparison)",
     "gpu: requires a GPU backend",
 ]
 # SciPy 1.15 deprecates sph_harm/clpmn; treams (oracle) and the SciPy reference values

@@ -61,6 +61,7 @@ def pytest_configure(config):
 
 def pytest_collection_modifyitems(config, items):
     has_treams = importlib.util.find_spec("treams") is not None
+    has_treaaams = importlib.util.find_spec("treaaams") is not None
     skip_slow = pytest.mark.skip(reason="needs --runslow")
     skip_oracle = pytest.mark.skip(
         reason="treams not installed (pip install .[oracle])"
@@ -72,6 +73,9 @@ def pytest_collection_modifyitems(config, items):
     except RuntimeError:
         has_gpu = False
     skip_gpu = pytest.mark.skip(reason="no GPU backend")
+    skip_treaaams = pytest.mark.skip(
+        reason="treaaams not installed (pip install .[oracle])"
+    )
     for item in items:
         if "slow" in item.keywords and not config.getoption("--runslow"):
             item.add_marker(skip_slow)
@@ -79,12 +83,23 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_oracle)
         if "gpu" in item.keywords and not has_gpu:
             item.add_marker(skip_gpu)
+        if "treaaams" in item.keywords and not has_treaaams:
+            item.add_marker(skip_treaaams)
 
 
 @pytest.fixture(scope="session")
 def treams():
     """The treams package as live reference oracle (tests must be marked `oracle`)."""
     return pytest.importorskip("treams")
+
+
+@pytest.fixture(scope="session")
+def treaaams():
+    """treaaams (treams for complex frequencies) as live reference oracle.
+
+    Tests must be marked ``treaaams``.
+    """
+    return pytest.importorskip("treaaams")
 
 
 @pytest.fixture(scope="session")
