@@ -12,7 +12,7 @@ that does this with a set of source patches; treax ports that changeset behind
 import treax
 
 treax.config.complex_frequency()  # treaaams' branch cuts; False restores treams'
-k0 = 0.0127 - 3e-3j               # complex vacuum wave number
+k0 = 0.0127 - 3e-3j  # complex vacuum wave number
 cyl = treax.TMatrixC.cylinder([0], 2, k0, 55.0, [16 + 0.2j, 3.0])
 tm = treax.TMatrixC.cluster([cyl] * 3, positions).interaction.solve()
 ```
