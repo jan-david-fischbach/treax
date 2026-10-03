@@ -217,14 +217,20 @@ class TestIncgamma:
         ref = np.where(upper_left, 2 * math.gamma(n) - unshifted, unshifted)
         np.testing.assert_allclose(ours, ref, rtol=1e-14)
 
-    @pytest.mark.parametrize("n", [-3, -1, 0, 1, 2])
-    def test_integer_unchanged(self, complex_frequency, n):
-        """D43: integer orders are single valued apart from log; no NaN."""
+    @pytest.mark.parametrize("n", [-3, -2, -1, 0, 1, 2])
+    def test_integer_orders(self, complex_frequency, n):
+        """D43: integer n = -N <= 0 gain 2 pi i (-1)^N / N! above the cut (log cut,
+        E_1 for n = 0); positive orders are entire. No NaN."""
         ours = special.incgamma(n, self.Z)
+        unshifted = special.unshifted_incgamma(n, self.Z)
         assert np.all(np.isfinite(ours))
-        np.testing.assert_allclose(ours, special.unshifted_incgamma(n, self.Z))
+        jump = 2j * math.pi * (-1) ** (-n) / math.factorial(-n) if n <= 0 else 0.0
+        upper_left = np.angle(self.Z) > math.pi / 2
+        np.testing.assert_allclose(
+            ours, np.where(upper_left, unshifted + jump, unshifted), rtol=1e-14
+        )
 
-    @pytest.mark.parametrize("n", [-2.5, -0.5, 0.5])
+    @pytest.mark.parametrize("n", [-2.5, -0.5, 0.5, -2, -1, 0])
     def test_cut_moved(self, complex_frequency, n):
         """Continuous across the negative real axis, the cut is on +i R."""
         e = 1e-10
@@ -258,8 +264,8 @@ class TestIncgamma:
 
     @pytest.mark.treaaams
     def test_treaaams_integer_nan(self, complex_frequency, treaaams):
-        """D43: treaaams gives NaN for integer n <= 0 above its cut."""
-        z = np.array([-2 + 0.5j])
+        """D43: treaaams gives NaN for integer n <= 0 at every complex z."""
+        z = np.array([-2 + 0.5j, 1 + 1j])
         assert np.isnan(treaaams.special.incgamma(-1, z)).all()
         assert np.isfinite(special.incgamma(-1, z)).all()
 

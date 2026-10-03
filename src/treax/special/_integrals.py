@@ -357,30 +357,41 @@ def incgamma_table(
 
     Port of treaaams' ``incgamma`` (``special/_integrals.pyx``): the cut lies along
     ``arg z = treax.config.BRANCH_CUT_INCGAMMA``. For ``arg z`` above it the function
-    is continued from below (DLMF 8.2.9),
+    is continued from below across the negative real axis, i.e. evaluated at
+    ``z e^{-2 pi i}`` (DLMF 8.2.9),
 
     .. math::
 
-        \Gamma(n, z) \to e^{2 \pi i n} \Gamma(n, z) + (1 - e^{2 \pi i n}) \Gamma(n),
+        \Gamma(n, z e^{-2 \pi i}) = e^{-2 \pi i n} \Gamma(n, z)
+        + (1 - e^{-2 \pi i n}) \Gamma(n),
 
-    which changes only half-integer orders (``-Gamma(n, z) + 2 Gamma(n)``). The
-    default ``pi`` is treams' cut on the negative real axis (identical to
+    which is ``2 Gamma(n) - Gamma(n, z)`` for half-integer ``n`` and, in the limit,
+    ``Gamma(n, z) + 2 pi i (-1)^N / N!`` for integer ``n = -N <= 0`` (the logarithmic
+    cut, ``E_1`` for ``n = 0``); positive integer orders are entire. The default
+    ``pi`` is treams' cut on the negative real axis (identical to
     :func:`unshifted_incgamma_table`); treaaams uses ``pi / 2``. Real ``z`` is not
-    shifted (as treaaams). For integer orders treaaams' formula evaluates
-    ``(1 - e^{2 pi i n}) Gamma(n)`` in floating point, which is NaN at the poles of
-    ``Gamma(n)`` (``n <= 0``); here the phase is exactly 1 (D43).
+    shifted (as treaaams). treaaams evaluates ``(1 - e^{2 pi i n}) Gamma(n)`` for
+    integer ``n <= 0`` in floating point, ``0 * inf``, and returns NaN for every complex
+    ``z`` (D43).
 
     Arguments and result as :func:`unshifted_incgamma_table`.
     """
     out = unshifted_incgamma_table(nmin, nmax, z, half)
     angle = _config.BRANCH_CUT_INCGAMMA
     z = jnp.asarray(z)
-    if not half or angle >= math.pi or not jnp.issubdtype(z.dtype, jnp.complexfloating):
+    if angle >= math.pi or not jnp.issubdtype(z.dtype, jnp.complexfloating):
         return out
-    orders = np.arange(int(nmin), int(nmax) + 1) + 0.5
-    gam = np.array([math.gamma(n) for n in orders])
     shifted = (jnp.angle(z) > angle)[..., None]
-    return jnp.where(shifted, 2 * gam - out, out)
+    if half:
+        orders = np.arange(int(nmin), int(nmax) + 1) + 0.5
+        gam = np.array([math.gamma(n) for n in orders])
+        return jnp.where(shifted, 2 * gam - out, out)
+    orders = np.arange(int(nmin), int(nmax) + 1)
+    jump = np.array(
+        [2j * math.pi * (-1) ** (-n) / math.factorial(-n) if n <= 0 else 0.0
+         for n in orders]
+    )  # fmt: skip
+    return jnp.where(shifted, out + jump, out)
 
 
 def incgamma(n: ArrayLike, z: ArrayLike) -> jnp.ndarray:
