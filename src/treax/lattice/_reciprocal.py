@@ -22,7 +22,8 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 
-from treax.special import incgamma_table, intkambe_table, sph_harm_table
+from treax import _config
+from treax.special import angled_cpow, incgamma_table, intkambe_table, sph_harm_table
 
 from . import _real as R
 from ._ewald import zero2d, zero3d
@@ -41,8 +42,6 @@ __all__ = [
 
 #: largest shell index of the reciprocal pre-pass (D12: beyond treams' cap)
 MAX_SHELLS_PREPASS = {1: 199, 2: 39, 3: 24}
-#: treams' ``singularity`` in ``_redincgamma`` (_esum.pyx:59-100)
-_SINGULARITY = 1e-7
 _EULER = 0.5772156649015329
 
 
@@ -50,13 +49,18 @@ _EULER = 0.5772156649015329
 
 
 def _redinc_at_zero(s):
-    """Treams' regularised ``Gamma(s, z) / (-z)^s`` for ``|z| < 1e-6`` (host)."""
+    """Treams' regularised ``Gamma(s, z) / (-z)^s`` at ``z = 0`` (host).
+
+    The value of the singularity is ``treax.config.SINGULARITY_REDINCGAMMA``
+    (treaaams; treams' constant 1e-7).
+    """
+    singularity = _config.SINGULARITY_REDINCGAMMA
     twice = int(round(2 * s))
     if twice == 0:
-        return -_EULER - math.log(_SINGULARITY) + 0.5j * math.pi
+        return -_EULER - math.log(singularity) + 0.5j * math.pi
     res = 0j
     if twice > 0 and (twice + 2) % 4 != 0:
-        res = math.gamma(s) * (1 + np.exp(-1j * math.pi * s)) / (2 * _SINGULARITY)
+        res = math.gamma(s) * (1 + np.exp(-1j * math.pi * s)) / (2 * singularity)
     return res - (-1j) ** twice / s
 
 
@@ -72,10 +76,13 @@ def _redincgamma(orders, val):
 
     ``orders`` are consecutive integers or half-integers ``<= 1``; ``val (...)``.
     Returns ``(..., len(orders))``. Port of ``_redincgamma`` (_esum.pyx:59-100),
-    including its constant values for ``|val| < 1e-6``.
+    including its constant values for ``|val|^2`` below
+    ``treax.config.SINGULARITY_THRESH_REDINCGAMMA``. As treaaams, the power
+    ``(-val)^s`` has its cut along ``treax.config.BRANCH_CUT_CPOW`` (default: the
+    principal branch, as treams).
     """
     orders = np.asarray(orders, float)
-    small = jnp.abs(val) ** 2 < 1e-12
+    small = jnp.abs(val) ** 2 < _config.SINGULARITY_THRESH_REDINCGAMMA
     z = _branch(jnp.where(small, 1.0, val))
     half = orders[0] != round(orders[0])
     lo, hi = orders.min(), orders.max()
@@ -84,7 +91,7 @@ def _redincgamma(orders, val):
     else:
         off = 0.5 if half else 0.0
         tab = incgamma_table(int(lo - off), int(hi - off), z, half=bool(half))
-        g = tab * jnp.exp(-orders * jnp.log(-z)[..., None])
+        g = tab / angled_cpow(-z[..., None], orders, _config.BRANCH_CUT_CPOW)
     const = np.array([_redinc_at_zero(s) for s in orders])
     return jnp.where(small[..., None], const, g)
 
