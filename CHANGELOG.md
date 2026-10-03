@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Complex frequencies** (port of
+  [treaaams](https://github.com/jan-david-fischbach/treaaams)): complex `k0` and `kz`
+  in `TMatrix.sphere`, `TMatrixC.cylinder` and `SMatrices.interface`; configurable branch
+  cuts in `treax.config` (`BRANCH_CUT_SQRT_KZ`, `BRANCH_CUT_INCGAMMA`, `BRANCH_CUT_CPOW`,
+  `BRANCH_CUT_SQRT_MIE_N`, `BRANCH_CUT_SQRT_MIE_Z`, the regularization of the reduced
+  incomplete gamma function) with treams' defaults and `config.complex_frequency()`
+  for treaaams' values; `special.angled_cpow`, `special.angled_sqrt`,
+  `misc.angled_sqrt`, `special.unshifted_incgamma(_table)`; an optional `direction`
+  for `cw.periodic_to_pw` and `sw.periodic_to_pw`. Deviations from treaaams: D43-D45.
+  Known limitation: the shifted lattice sums (`*_shift`) are not continued below the
+  real axis (neither in treaaams).
+
 ## 0.1.0 (2026-10-02)
 
 First release: treams ported to JAX.
