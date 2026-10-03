@@ -53,6 +53,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 
+from treax import _config
 from treax.special._erf import erfc
 
 _EULER_GAMMA = 0.57721566490153286061
@@ -296,14 +297,16 @@ def _real_mask(orders, x):
     return (x[..., None] < 0) & ~jnp.asarray(ok)
 
 
-def incgamma_table(
+def unshifted_incgamma_table(
     nmin: int, nmax: int, z: ArrayLike, half: bool = False
 ) -> jnp.ndarray:
     r"""Table of the upper incomplete gamma function ``Gamma(n, z)`` over orders.
 
     Order-table version (ADR-002) of ``treams.special.incgamma``
-    (``treams/special/_integrals.pyx:18``). The orders are ``n = nmin, ..., nmax`` or,
-    with ``half=True``, ``n = nmin + 1/2, ..., nmax + 1/2``. The lattice sums need
+    (``treams/special/_integrals.pyx:18``), and of treaaams' ``unshifted_incgamma``
+    (the function with treams' cut, independent of ``BRANCH_CUT_INCGAMMA``). The
+    orders are ``n = nmin, ..., nmax`` or, with ``half=True``,
+    ``n = nmin + 1/2, ..., nmax + 1/2``. The lattice sums need
     ``n`` in ``[-lmax - 1, 1]`` and the half-integers in between
     (``treams/lattice/_esum.pyx:96-380``).
 
@@ -347,8 +350,45 @@ def incgamma_table(
     return out
 
 
+def incgamma_table(
+    nmin: int, nmax: int, z: ArrayLike, half: bool = False
+) -> jnp.ndarray:
+    r"""Table of ``Gamma(n, z)`` with the configurable branch cut of treaaams.
+
+    Port of treaaams' ``incgamma`` (``special/_integrals.pyx``): the cut lies along
+    ``arg z = treax.config.BRANCH_CUT_INCGAMMA``. For ``arg z`` above it the function
+    is continued from below (DLMF 8.2.9),
+
+    .. math::
+
+        \Gamma(n, z) \to e^{2 \pi i n} \Gamma(n, z) + (1 - e^{2 \pi i n}) \Gamma(n),
+
+    which changes only half-integer orders (``-Gamma(n, z) + 2 Gamma(n)``). The
+    default ``pi`` is treams' cut on the negative real axis (identical to
+    :func:`unshifted_incgamma_table`); treaaams uses ``pi / 2``. Real ``z`` is not
+    shifted (as treaaams). For integer orders treaaams' formula evaluates
+    ``(1 - e^{2 pi i n}) Gamma(n)`` in floating point, which is NaN at the poles of
+    ``Gamma(n)`` (``n <= 0``); here the phase is exactly 1 (D43).
+
+    Arguments and result as :func:`unshifted_incgamma_table`.
+    """
+    out = unshifted_incgamma_table(nmin, nmax, z, half)
+    angle = _config.BRANCH_CUT_INCGAMMA
+    z = jnp.asarray(z)
+    if not half or angle >= math.pi or not jnp.issubdtype(z.dtype, jnp.complexfloating):
+        return out
+    orders = np.arange(int(nmin), int(nmax) + 1) + 0.5
+    gam = np.array([math.gamma(n) for n in orders])
+    shifted = (jnp.angle(z) > angle)[..., None]
+    return jnp.where(shifted, 2 * gam - out, out)
+
+
 def incgamma(n: ArrayLike, z: ArrayLike) -> jnp.ndarray:
     r"""Upper incomplete gamma function ``Gamma(n, z)``, integer or half-integer ``n``.
+
+    The branch cut follows ``treax.config.BRANCH_CUT_INCGAMMA`` (treaaams'
+    ``incgamma``; the default is treams' negative real axis), see
+    :func:`incgamma_table`.
 
     Port of ``treams.special.incgamma`` (``treams/special/_integrals.pyx:18``). ``n`` is
     static (a Python number or a host NumPy array, as it fixes the order range). The
@@ -383,6 +423,57 @@ def incgamma(n: ArrayLike, z: ArrayLike) -> jnp.ndarray:
         base = np.floor(n[sel]).astype(int) if half else np.round(n[sel]).astype(int)
         nmin, nmax = int(base.min()), int(base.max())
         tab = incgamma_table(nmin, nmax, z, half=half)
+        idx = np.where(sel, (np.floor(n) if half else np.round(n)) - nmin, 0)
+        idx = np.clip(idx, 0, nmax - nmin).astype(np.int32)
+        tab = jnp.broadcast_to(tab, (*shape, nmax - nmin + 1))
+        val = jnp.take_along_axis(tab, jnp.broadcast_to(idx, shape)[..., None], -1)[
+            ..., 0
+        ]
+        out = val if out is None else jnp.where(jnp.broadcast_to(sel, shape), val, out)
+    return out
+
+
+def unshifted_incgamma(n: ArrayLike, z: ArrayLike) -> jnp.ndarray:
+    r"""``Gamma(n, z)`` with treams' cut on the negative real axis, always.
+
+    Port of treaaams' ``unshifted_incgamma`` (``special/_ufuncs.pyx``); for the
+    default configuration identical to :func:`incgamma`.
+
+    Port of ``treams.special.incgamma`` (``treams/special/_integrals.pyx:18``). ``n`` is
+    static (a Python number or a host NumPy array, as it fixes the order range). The
+    function gathers from :func:`incgamma_table` over the orders present in ``n``.
+
+    Args:
+        n: Static integer or half-integer order(s). Broadcasts with ``z``.
+        z: Real or complex array.
+
+    Returns:
+        ``Gamma(n, z)`` with the broadcast shape of ``n`` and ``z``. The dtype is
+        complex for complex ``z`` and real for real ``z`` (see :func:`incgamma_table`).
+
+    Raises:
+        ValueError: If ``n`` is traced, or not an integer or half-integer (treams raises
+            the same ``ValueError``, D6).
+    """
+    if isinstance(n, jax.Array | jax.core.Tracer):
+        raise ValueError(
+            "unshifted_incgamma: the order n must be static (Python or NumPy)"
+        )
+    n = np.asarray(n, dtype=float)
+    twice = 2 * n
+    if not np.all(twice == np.round(twice)):
+        raise ValueError(f"{n} is neither integer nor half-integer")
+    z = jnp.asarray(z)
+    shape = np.broadcast_shapes(n.shape, z.shape)
+    is_half = twice % 2 == 1
+    out = None
+    for half in (False, True):
+        sel = is_half if half else ~is_half
+        if not sel.any():
+            continue
+        base = np.floor(n[sel]).astype(int) if half else np.round(n[sel]).astype(int)
+        nmin, nmax = int(base.min()), int(base.max())
+        tab = unshifted_incgamma_table(nmin, nmax, z, half=half)
         idx = np.where(sel, (np.floor(n) if half else np.round(n)) - nmin, 0)
         idx = np.clip(idx, 0, nmax - nmin).astype(np.int32)
         tab = jnp.broadcast_to(tab, (*shape, nmax - nmin + 1))
