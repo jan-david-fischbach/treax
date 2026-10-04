@@ -46,6 +46,7 @@ from jax.typing import ArrayLike
 
 from treax.special._bessel_cyl import hankel1_table, jv_table
 from treax.special._bessel_sph import spherical_hankel1_table, spherical_jn_table
+from treax.special._gather import take_static
 from treax.special._legendre import lpmv_table
 from treax.special._recurrence import check_order
 from treax.special._wigner3j import wigner3j_table
@@ -266,7 +267,7 @@ def _elementwise(lam, mu, l, m, kr, theta, phi, kind, regular):  # noqa: E741
     w = _dynamic(pmax, kr0, theta0, regular)  # (*dshape, P, D)
     w = jnp.broadcast_to(w, shape + w.shape[-2:])
     kr, theta, phi = (jnp.broadcast_to(a, shape) for a in args)
-    wg = jnp.take_along_axis(w, jnp.asarray(dd)[..., None, None], axis=-1)[..., 0]
+    wg = take_static(w, np.asarray(dd)[..., None, None], axis=-1)[..., 0]
     out = jnp.sum(wg * jnp.asarray(c), axis=-1)
     phi = phi.astype(jnp.result_type(phi.dtype, float))
     return out * jnp.exp(1j * jnp.asarray(d) * phi)
@@ -383,7 +384,7 @@ def _vcw_elementwise(kz1, mu, kz2, m, krr, phi, z, regular):
         t = hankel1_table(dmax, krr0.astype(jnp.result_type(krr0.dtype, complex)))
     kz1, kz2, krr, phi, z = (jnp.broadcast_to(a, shape) for a in args)
     t = jnp.broadcast_to(t, shape + t.shape[-1:])
-    g = jnp.take_along_axis(t, jnp.asarray(d + dmax)[..., None], -1)[..., 0]
+    g = take_static(t, (d + dmax)[..., None], -1)[..., 0]
     val = g * jnp.exp(1j * (d * phi + kz1 * z))
     return jnp.where(kz1 == kz2, val, jnp.zeros((), val.dtype))
 
