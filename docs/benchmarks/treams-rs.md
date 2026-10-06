@@ -76,6 +76,45 @@ for these three cases were NaN in treax. Two bugs combined:
 
 The times in those rows are unaffected.
 
+### Re-check after #145 and #146 (`2bcec80`)
+
+The complex-frequency port (#145) and the static-order gathers (#146) were merged after
+the run above. treax on the CPU (same 8 cores, same harness, treams-rs not rerun), main
+at `c449043` against `2bcec80`:
+
+| case | params | warm before | warm after | ratio | first call before | first call after | ratio |
+|---|---|---|---|---|---|---|---|
+| special.spherical_jn | n=10000 lmax=10 | 17 ms | 16.8 ms | 0.99x | 381 ms | 392 ms | 1.03x |
+| special.spherical_jn | n=1000000 lmax=10 | 494 ms | 492 ms | 1.00x | 784 ms | 768 ms | 0.98x |
+| sw.translate_matrix | k=1 lmax=4 | 0.196 ms | 0.291 ms | 1.48x | 469 ms | 459 ms | 0.98x |
+| sw.translate_matrix | k=1 lmax=10 | 1.7 ms | 1.9 ms | 1.11x | 859 ms | 876 ms | 1.02x |
+| sw.translate_matrix | k=64 lmax=10 | 78.4 ms | 76.7 ms | 0.98x | 1 s | 1.01 s | 1.00x |
+| sphere.spectrum | k=1 lmax=10 | 1.11 ms | 1.1 ms | 0.99x | 591 ms | 670 ms | 1.13x |
+| sphere.spectrum | k=100 lmax=10 | 41.2 ms | 42 ms | 1.02x | 700 ms | 754 ms | 1.08x |
+| cluster.xs | n=8 lmax=3 k=1 | 9.25 ms | 9.42 ms | 1.02x | 2.03 s | 2.09 s | 1.03x |
+| cluster.xs | n=64 lmax=3 k=1 | 395 ms | 378 ms | 0.96x | 2.5 s | 2.52 s | 1.01x |
+| cluster.xs | n=8 lmax=3 k=32 | 158 ms | 148 ms | 0.94x | 2.02 s | 2.09 s | 1.04x |
+| cluster.xs | n=64 lmax=3 k=16 | 5.15 s | 5.05 s | 0.98x | 7.57 s | 7.59 s | 1.00x |
+| cluster.xs | n=216 lmax=3 k=1 | 6.45 s | 6.55 s | 1.02x | 9.2 s | 9.38 s | 1.02x |
+| cluster.field | npts=101 lmax=3 | 92.8 ms | 86.5 ms | 0.93x | 2.42 s | 2.56 s | 1.06x |
+| array.spectrum | k=1 lmax=3 | 2.88 ms | 2.91 ms | 1.01x | 7 s | 7.25 s | 1.04x |
+| array.spectrum | k=20 lmax=3 | 41.9 ms | 45.2 ms | 1.08x | 8.15 s | 8.81 s | 1.08x |
+| cluster.grad | n=8 lmax=2 k=1 | 6.52 ms | 5.95 ms | 0.91x | 2.9 s | 2.93 s | 1.01x |
+| cluster.grad | n=8 lmax=2 k=16 | 76.1 ms | 80.5 ms | 1.06x | 3.12 s | 3.18 s | 1.02x |
+| qbic.asymmetry_map | kind=asymmetry nwl=200 n=20 lmax=3 | 21.9 s | 21.8 s | 0.99x | 35.8 s | 35.4 s | 0.99x |
+| qbic.angle_map | kind=angle nwl=200 n=20 lmax=3 | 22.1 s | 21.9 s | 0.99x | 35.3 s | 35.8 s | 1.02x |
+
+- **Warm times are unchanged.** The two flagged small `translate_matrix` calls (1.11x,
+  1.48x) are noise: three alternating rounds of 200 calls each give medians of
+  0.20-0.31 ms (lmax 4) and 1.6-2.6 ms (lmax 10) for both trees, and equal best times.
+- **First calls** of `sphere.spectrum` and `array.spectrum` are slightly but
+  consistently longer: +3-8 % (0.02-0.05 s) and +1-7 % (0.1-0.6 s) over three rounds.
+  This is within the 10 % threshold. It comes from what the two PRs add: the branch-cut
+  configuration is part of the compilation cache key, and the static gathers emit more
+  code for small tables.
+- **Merge fix:** `TMatrix.spheres` now takes complex `k0`, as `TMatrix.sphere` does
+  since #145.
+
 ## History: treax before and after #148
 
 **Setup.** Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz, both libraries pinned to CPUs 0-7 (`taskset`,
