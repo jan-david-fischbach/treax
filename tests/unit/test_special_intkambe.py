@@ -307,3 +307,31 @@ def test_tiny_z_imaginary_eta(z, eta):
     out = np.asarray(special.intkambe_table(-12, 2, complex(z), complex(eta)))
     assert np.all(np.isfinite(out))
     assert rel_err(out, ref).max() < 5e-12
+
+
+class TestParityTable:
+    """``step=2``: one parity only, from the seeds of that parity (#150)."""
+
+    @pytest.mark.parametrize("eta", [0.3, 0.8, 2.0 - 0.5j, -1j / 0.7])
+    @pytest.mark.parametrize(
+        "orders", [(0, 12), (-1, 11), (-12, 0), (-13, -1), (-7, 5)]
+    )
+    def test_equals_full_table(self, eta, orders):
+        rng = np.random.default_rng(3)
+        z = rng.uniform(0.05, 8, 64) * np.exp(1j * rng.uniform(-1.5, 1.5, 64))
+        z[:3] = [0, 1e-12, 2.0]
+        full = special.intkambe_table(*orders, z, eta)[..., ::2]
+        part = special.intkambe_table(*orders, z, eta, step=2)
+        np.testing.assert_array_equal(part, full)
+
+    def test_gradient(self):
+        def f(z, step):
+            t = special.intkambe_table(0, 8, z, 0.6 + 0.1j, step=step)
+            return jnp.sum(jnp.abs(t if step == 2 else t[..., ::2]) ** 2)
+
+        z = 1.3 + 0.2j
+        np.testing.assert_allclose(jax.grad(f)(z, 2), jax.grad(f)(z, 1), rtol=1e-14)
+
+    def test_invalid_step(self):
+        with pytest.raises(ValueError, match="step"):
+            special.intkambe_table(0, 3, 1.0, 0.5, step=2)
