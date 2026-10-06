@@ -105,6 +105,10 @@ def to_sw(
     k = _sqrt(kx * kx + ky * ky + kz * kz)
     phase, zero_xy = _safe_div(kx - 1j * ky, kxy)
     costheta = kz / k
+    if not jnp.issubdtype(costheta.dtype, jnp.complexfloating):
+        # |kz / k| <= 1 exactly, but XLA may evaluate it as kz * rsqrt(k^2) and land
+        # 1 ulp outside, where the real Legendre tables return NaN (#147)
+        costheta = jnp.clip(costheta, -1, 1)
     lmax = int(max(np.max(np.abs(l)), np.max(np.abs(m)), 1))
     tau = tau_fun_table(lmax, costheta)
     pi = pi_fun_table(lmax, costheta)
