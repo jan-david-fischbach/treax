@@ -98,6 +98,15 @@ uv run --with treams-rs python benchmarks/compare_treams_rs.py --cpus 0-7 \
     --out benchmarks/results/treams_rs.json --md table.md [--filter cluster]
 ```
 
+treax on the GPU against earlier treams-rs CPU numbers (treams-rs is not rerun; the GPU
+results are checked against treax on the CPU, which that run checked against treams-rs):
+
+```bash
+uv sync --extra bench --extra cuda
+CUDA_VISIBLE_DEVICES=0 uv run python benchmarks/compare_treams_rs.py --platform cuda \
+    --reuse benchmarks/results/treams_rs.json --out benchmarks/results/treams_rs_gpu.json
+```
+
 The rules, adopted from the treams-rs benchmark methodology, hold for every
 comparison between two implementations:
 

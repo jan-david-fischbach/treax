@@ -14,6 +14,10 @@ timed eagerly (it has no compilation step); ``first_s`` is its first call. Input
 identical; each child saves its result, and the parent reports the relative
 difference between the two libraries before reporting any time.
 
+``--platform cuda`` runs treax on the GPU; with ``--reuse old.json`` the treams-rs times
+come from an earlier run (treams-rs is CPU only), and the GPU results are checked
+against treax on the CPU instead.
+
 treams-rs takes a scalar ``k0`` everywhere, so spectra loop over the wave numbers in
 Python. That is how treams-rs is used; treax evaluates the ``K`` axis in one batch.
 """
@@ -458,6 +462,23 @@ def _versions():
     return out
 
 
+def _gpu_name():
+    r = subprocess.run(
+        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i",
+         os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0]],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    return r.stdout.strip() or None
+
+
+def _reused(path):
+    """treams-rs measurements of an earlier run, by (case, params)."""
+    data = json.loads(Path(path).read_text())
+    recs = {(r["case"], json.dumps(r["params"], sort_keys=True)): r["treams_rs"]
+            for r in data["records"]}  # fmt: skip
+    return recs, data["meta"]
+
+
 def _ncpus(spec):
     n = 0
     for part in spec.split(","):
@@ -466,11 +487,13 @@ def _ncpus(spec):
     return n
 
 
-def run_one(name, lib, params, cpus, min_time, repeat, tmp):
-    out_npz = os.path.join(tmp, f"{name}-{lib}-{abs(hash(str(params)))}.npz")
+def run_one(name, lib, params, cpus, min_time, repeat, tmp, platform="cpu"):
+    tag = f"{lib}-{platform}-{abs(hash(str(params)))}"
+    out_npz = os.path.join(tmp, f"{name}-{tag}.npz")
     cmd = [sys.executable, __file__, "--child", name, lib, json.dumps(params), out_npz,
            "--min-time", str(min_time), "--repeat", str(repeat)]  # fmt: skip
-    env = dict(os.environ, JAX_PLATFORMS="cpu")
+    # treams-rs is CPU only; JAX_PLATFORMS also keeps its JAX adapter on the CPU
+    env = dict(os.environ, JAX_PLATFORMS="cpu" if lib == "treams_rs" else platform)
     if cpus:
         cmd = ["taskset", "-c", cpus, *cmd]
         env["TREAMS_RS_NUM_THREADS"] = str(_ncpus(cpus))
@@ -514,6 +537,13 @@ def main(argv=None):
     ap.add_argument("--repeat", type=int, default=5)
     ap.add_argument("--out", help="JSON results")
     ap.add_argument("--md", help="write the Markdown table here")
+    ap.add_argument("--platform", default="cpu", help="JAX platform of treax (cuda)")
+    ap.add_argument(
+        "--reuse", metavar="JSON",
+        help="take the treams-rs times from an earlier --out file instead of running "
+        "treams-rs; agreement is then checked against treax on the CPU (which that "
+        "run checked against treams-rs)",
+    )  # fmt: skip
     a = ap.parse_args(argv)
     if a.child:
         name, lib, params, npz = a.child
@@ -521,7 +551,14 @@ def main(argv=None):
         print(json.dumps(res))
         return 0
 
-    meta = dict(_versions(), cpus=a.cpus, date=time.strftime("%Y-%m-%d"))
+    meta = dict(_versions(), cpus=a.cpus, date=time.strftime("%Y-%m-%d"),
+                platform=a.platform)  # fmt: skip
+    if a.platform != "cpu":
+        meta["gpu"] = _gpu_name()
+    reused = None
+    if a.reuse:
+        reused, meta["treams_rs_meta"] = _reused(a.reuse)
+        meta["treams_rs_from"] = a.reuse
     print(json.dumps(meta), flush=True)
     records = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -532,11 +569,20 @@ def main(argv=None):
                 rec = dict(case=name, params=params)
                 npzs = {}
                 for lib in a.libs.split(","):
+                    if reused is not None and lib == "treams_rs":
+                        key = (name, json.dumps(params, sort_keys=True))
+                        rec[lib] = reused.get(key)
+                        continue
                     rec[lib], npzs[lib] = run_one(
-                        name, lib, params, a.cpus, a.min_time, a.repeat, tmp
-                    )
-                rec["rel_diff"] = (_rel_diff(npzs["treax"], npzs["treams_rs"])
-                                   if all(npzs.get(x) for x in ("treax", "treams_rs"))
+                        name, lib, params, a.cpus, a.min_time, a.repeat, tmp,
+                        a.platform,
+                    )  # fmt: skip
+                if reused is not None:  # reference: one untimed treax CPU call
+                    _, npzs["ref"] = run_one(name, "treax", params, a.cpus, 0, 1, tmp)
+                    rec["rel_diff_vs"] = "treax-cpu"
+                ref = "ref" if reused is not None else "treams_rs"
+                rec["rel_diff"] = (_rel_diff(npzs["treax"], npzs[ref])
+                                   if npzs.get("treax") and npzs.get(ref)
                                    else float("nan"))  # fmt: skip
                 records.append(rec)
                 print(format_table([rec]).splitlines()[-1], flush=True)

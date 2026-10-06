@@ -218,3 +218,13 @@ def test_compare_treax_case_agrees_with_itself(compare):
                         str(Path(pytest.importorskip("tempfile").mkdtemp()) / "o.npz"),
                         min_time=0, repeat=1)  # fmt: skip
     assert out["samples"] >= 1 and out["median_s"] > 0
+
+
+def test_compare_reused(compare, tmp_path):
+    path = tmp_path / "old.json"
+    rec = dict(case="c", params=dict(n=8, k=1), treams_rs=dict(median_s=0.5))
+    path.write_text(json.dumps(dict(meta=dict(cpu="x"), records=[rec])))
+    recs, meta = compare._reused(path)
+    assert meta == dict(cpu="x")
+    # keys do not depend on the order of the parameters
+    assert recs[("c", json.dumps(dict(k=1, n=8), sort_keys=True))]["median_s"] == 0.5

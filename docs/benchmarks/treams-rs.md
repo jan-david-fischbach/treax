@@ -46,6 +46,52 @@ incidence); `cluster.grad` the gradient of the band-averaged extinction with res
 8 radii and 24 coordinates (treams-rs through its JAX adapter, one record per wave
 number).
 
+## treax on the GPU
+
+treax on one NVIDIA A100-PCIE-40GB (JAX 0.11.2, `jax[cuda12]`), host work pinned to the same CPUs
+0-7, 2026-10-06, treax at `1a67cd6` (same library code as the CPU run).
+treams-rs is CPU only and was **not rerun**: its times are the CPU run above
+(`--reuse`). The GPU results are checked against treax on the CPU, which agrees with
+treams-rs (table above); "rel. diff" here is GPU against CPU treax.
+
+```bash
+uv sync --extra bench --extra cuda
+CUDA_VISIBLE_DEVICES=0 uv run python benchmarks/compare_treams_rs.py --platform cuda \
+    --reuse after.json --out gpu.json
+```
+
+| case | params | treams-rs (CPU) | treax CPU | treax GPU | GPU first call | speedup CPU | speedup GPU | rel. diff GPU vs CPU |
+|---|---|---|---|---|---|---|---|---|
+| special.spherical_jn | n=10000 lmax=10 | 19.6 ms | 17.3 ms | 1.43 ms | 8.52 s | 1.13x | 13.74x | 4e-16 |
+| special.spherical_jn | n=1000000 lmax=10 | 1.99 s | 498 ms | 12.6 ms | 8.74 s | 4.00x | 158.58x | 6e-16 |
+| sw.translate_matrix | k=1 lmax=4 | 0.278 ms | 0.327 ms | 1.94 ms | 8.8 s | 0.85x | 0.14x | 5e-16 |
+| sw.translate_matrix | k=1 lmax=10 | 8.37 ms | 1.71 ms | 3.12 ms | 9.36 s | 4.89x | 2.68x | 1e-15 |
+| sw.translate_matrix | k=64 lmax=10 | 563 ms | 79.6 ms | 4.99 ms | 9.4 s | 7.07x | 112.77x | 1e-15 |
+| sphere.spectrum | k=1 lmax=10 | 1.8 ms | 1.19 ms | 1.65 ms | 994 ms | 1.51x | 1.09x | 1e-15 |
+| sphere.spectrum | k=100 lmax=10 | 110 ms | 44.1 ms | 2.29 ms | 1.05 s | 2.50x | 48.24x | 1e-15 |
+| cluster.xs | n=8 lmax=3 k=1 | 8.55 ms | 9.58 ms | 3.61 ms | 2.45 s | 0.89x | 2.37x | 2e-15 |
+| cluster.xs | n=64 lmax=3 k=1 | 748 ms | 397 ms | 536 ms | 3.6 s | 1.89x | 1.40x | 1e-14 |
+| cluster.xs | n=8 lmax=3 k=32 | 283 ms | 152 ms | 9.2 ms | 2.22 s | 1.87x | 30.76x | 0e+00 |
+| cluster.xs | n=64 lmax=3 k=16 | 11.9 s | 5.18 s | 1.68 s | 5.76 s | 2.30x | 7.09x | 0e+00 |
+| cluster.xs | n=216 lmax=3 k=1 | 13.5 s | 6.49 s | 1.96 s | 9.19 s | 2.08x | 6.89x | 3e-14 |
+| cluster.field | npts=101 lmax=3 | 32.2 ms | 78.6 ms | 3.74 ms | 3.77 s | 0.41x | 8.59x | 4e-14 |
+| array.spectrum | k=1 lmax=3 | 6.17 ms | 3.77 ms | 7.96 ms | 19.3 s | 1.64x | 0.77x | 3e-16 |
+| array.spectrum | k=20 lmax=3 | 104 ms | 53.3 ms | 9.11 ms | 16.9 s | 1.95x | 11.43x | 1e-15 |
+| cluster.grad | n=8 lmax=2 k=1 | 364 ms | 5.87 ms | 3.55 ms | 5.93 s | 62.04x | 102.60x | 6e-15 |
+| cluster.grad | n=8 lmax=2 k=16 | 6.29 s | 67 ms | 4.75 ms | 5.05 s | 93.97x | 1326.34x | 0e+00 |
+
+- Batched work gains most: 64 wave numbers of translation matrices (113x over treams-rs),
+  100-point sphere spectra (48x), a 32-wave-number cluster (31x), the field map (8.6x;
+  2.4x *slower* than treams-rs on the CPU) and the 16-wavelength gradient (1300x).
+- Single small calls are latency bound on the GPU (kernel launches, ~2-8 ms floor):
+  `translate` at lmax 4 (0.14x) and one array wave number (0.77x) are slower than
+  treams-rs, as they are slower than treax on the CPU.
+- Large dense solves at K = 1 gain less: the 1920-mode cluster is slower on the GPU
+  (536 ms) than on the CPU (397 ms); 6480 modes gain 3.3x over the CPU.
+- The first call includes CUDA initialisation and GPU compilation (about 8-9 s for the
+  first program in a process; the kernels are cached across processes only with the
+  persistent compilation cache, docs/performance.md).
+
 ## Notes
 
 - `array.spectrum` failed in treax before: a concrete `Lattice` inside `jit` hit a staged
@@ -55,7 +101,7 @@ number).
   6.5 s at N = 6480; the LU of treams-rs and XLA are on par).
 - `cluster.field` is still 2.4x slower than treams-rs (was 6x): XLA:CPU parallelises the
   elementwise table code poorly (1 to 8 cores: about 1.5x), while treams-rs evaluates
-  points on its thread pool. Field maps on the GPU are not part of this comparison.
+  points on its thread pool. On the GPU it is 8.6x faster than treams-rs (section above).
 - Small calls (below about 2 ms, `translate` k=1, `sphere` k=1) vary by about 30 %
   between runs; `cluster.xs n=8 k=1` and `translate lmax=4` stay at parity.
 - A `lax.cond` that skipped the `j_n` recurrence in Hankel tables for real wave numbers
