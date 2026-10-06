@@ -22,6 +22,7 @@ from treax.core._material import Material
 from treax.core._operators import translate
 from treax.core._physicsarray import PhysicsArray
 from treax.core._tmatrix import TMatrixC
+from treax.core._util import as_inexact
 
 __all__ = ["SMatrices", "SMatrix", "chirality_density", "poynting_avg_z"]
 
@@ -262,7 +263,7 @@ class SMatrices(eqx.Module):
         """
         poltype = _config.POLTYPE if poltype is None else poltype
         materials = tuple(Material(m) for m in materials)
-        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        k0 = jnp.atleast_1d(as_inexact(k0))
         ks = jnp.stack([jnp.atleast_2d(m.ks(k0)) for m in materials], -2)  # (K, 2, 2)
         pols = np.array([0, 1])
         kzs = jnp.stack(

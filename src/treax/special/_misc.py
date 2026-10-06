@@ -241,3 +241,54 @@ def csqrt(z: ArrayLike) -> jnp.ndarray:
     z = jnp.asarray(z)
     z = z.astype(jnp.result_type(z, 1j))
     return _csqrt(z)
+
+
+def angled_cpow(
+    base: ArrayLike, exponent: ArrayLike, branch_angle: float
+) -> jnp.ndarray:
+    """Power ``base ** exponent`` with the branch cut along ``arg = branch_angle``.
+
+    Port of treaaams' ``angled_cpow`` (``special/_misc.pyx``): the principal power,
+    times ``exp(-2 pi i exponent)`` where ``arg(base) <= branch_angle``. So
+    ``branch_angle = -pi`` is the principal branch (up to ``base`` on the negative
+    real axis with ``-0`` imaginary part, which is moved to the other sheet, as in
+    treaaams), and ``-pi / 2`` puts the cut on the negative imaginary axis.
+
+    Args:
+        base: Complex array.
+        exponent: Real exponent(s), broadcasting with ``base``.
+        branch_angle: Static angle of the cut in ``[-pi, pi]``.
+
+    Returns:
+        Complex array of the broadcast shape.
+    """
+    base = jnp.asarray(base)
+    base = base.astype(jnp.result_type(base, 1j))
+    exponent = jnp.asarray(exponent)
+    lower = jnp.angle(base) <= branch_angle
+    phase = jnp.where(lower, jnp.exp(-2j * jnp.pi * exponent), 1.0)
+    # exp(n log z): log keeps the side of the cut given by the sign of a zero imag
+    return jnp.exp(exponent * jnp.log(base)) * phase
+
+
+def angled_sqrt(x: ArrayLike, branch_angle: float) -> jnp.ndarray:
+    """Square root with its branch cut along ``arg = branch_angle``.
+
+    Port of treaaams' fused ``angled_sqrt`` (``special/_misc.pyx``): real input gives
+    the real square root (NaN for negative values), complex input
+    :func:`angled_cpow` ``(x, 0.5, branch_angle)``, i.e. the principal root negated
+    where ``arg(x) <= branch_angle``.
+
+    Args:
+        x: Real or complex array.
+        branch_angle: Static angle of the cut in ``[-pi, pi]``.
+
+    Returns:
+        Array of the shape and kind of ``x``.
+    """
+    x = jnp.asarray(x)
+    if not jnp.issubdtype(x.dtype, jnp.complexfloating):
+        return jnp.sqrt(x)
+    lower = jnp.angle(x) <= branch_angle
+    root = csqrt(x)
+    return jnp.where(lower, -root, root)

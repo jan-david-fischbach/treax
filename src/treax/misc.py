@@ -10,7 +10,9 @@ from __future__ import annotations
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
-__all__ = ["refractive_index", "wave_vec_z"]
+from treax import _config
+
+__all__ = ["angled_sqrt", "refractive_index", "wave_vec_z"]
 
 
 def _flip_lower(z):
@@ -40,11 +42,41 @@ def refractive_index(
     return _flip_lower(jnp.stack((n - kappa, n + kappa), axis=-1))
 
 
-def wave_vec_z(kx: ArrayLike, ky: ArrayLike, k: ArrayLike) -> jnp.ndarray:
-    r"""z-component :math:`\sqrt{k^2 - k_x^2 - k_y^2}` with non-negative imaginary part.
+def angled_sqrt(
+    x: ArrayLike, bc_angle: float = 0.5 * jnp.pi, nan_tolerance: float = 0
+) -> jnp.ndarray:
+    """Square root with its branch cut along ``arg = -bc_angle`` of ``x``.
 
-    Port of ``treams.misc.wave_vec_z`` (misc.py:106): the complex square root, negated
-    where its imaginary part is negative.
+    Port of treaaams' ``misc.angled_sqrt`` (``misc.py``): the argument is rotated by
+    ``bc_angle - pi``, so ``bc_angle = pi`` is the principal root and the default
+    ``pi / 2`` puts the cut on the negative imaginary axis. Arguments within
+    ``nan_tolerance`` of the cut give NaN.
+
+    Args:
+        x: Complex array.
+        bc_angle: Static angle (see above).
+        nan_tolerance: Angular distance from the cut that gives NaN.
+
+    Returns:
+        Complex array of the shape of ``x``.
+    """
+    x = jnp.asarray(x)
+    rot = bc_angle - jnp.pi
+    angle = jnp.angle(x * jnp.exp(1j * rot))
+    angle = jnp.where(jnp.abs(angle) <= jnp.pi - nan_tolerance, angle, jnp.nan)
+    return jnp.sqrt(jnp.abs(x)) * jnp.exp(0.5j * (angle - rot))
+
+
+def wave_vec_z(kx: ArrayLike, ky: ArrayLike, k: ArrayLike) -> jnp.ndarray:
+    r"""z-component :math:`\sqrt{k^2 - k_x^2 - k_y^2}`.
+
+    Port of ``treams.misc.wave_vec_z`` (misc.py:106): by default the complex square
+    root, negated where its imaginary part is negative. With
+    ``treax.config.BRANCH_CUT_SQRT_KZ`` set (treaaams: ``pi / 2``) it is
+    :func:`angled_sqrt` with that angle, which equals treams' value for real ``k`` and
+    continues analytically to complex ``k`` (resonances). Unlike treaaams, the result is
+    then not negated to ``Im >= 0``: that would flip propagating waves below the real
+    axis and make the T-matrices of clusters discontinuous across it (D44).
 
     Args:
         kx: x-component of the wave vector.
@@ -57,4 +89,7 @@ def wave_vec_z(kx: ArrayLike, ky: ArrayLike, k: ArrayLike) -> jnp.ndarray:
     k = jnp.asarray(k)
     k = k.astype(jnp.result_type(k.dtype, complex))
     kx, ky = jnp.asarray(kx), jnp.asarray(ky)
+    angle = _config.BRANCH_CUT_SQRT_KZ
+    if angle is not None:
+        return angled_sqrt(k * k - kx * kx - ky * ky, angle)
     return _flip_lower(jnp.sqrt(k * k - kx * kx - ky * ky))

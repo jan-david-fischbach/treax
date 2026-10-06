@@ -74,6 +74,8 @@ from treax.special._integrals import (
     incgamma_table,
     intkambe,
     intkambe_table,
+    unshifted_incgamma,
+    unshifted_incgamma_table,
 )
 from treax.special._legendre import (
     lpmv,
@@ -86,6 +88,8 @@ from treax.special._legendre import (
     tau_fun_table,
 )
 from treax.special._misc import (
+    angled_cpow,
+    angled_sqrt,
     csqrt,
     factorial_ratio_sqrt,
     ipow,
@@ -161,6 +165,8 @@ __all__ = [
     "car2cyl",
     "car2pol",
     "car2sph",
+    "angled_cpow",
+    "angled_sqrt",
     "csqrt",
     "cyl2car",
     "cyl2sph",
@@ -177,6 +183,8 @@ __all__ = [
     "hankel2_table",
     "incgamma",
     "incgamma_table",
+    "unshifted_incgamma",
+    "unshifted_incgamma_table",
     "intkambe",
     "intkambe_table",
     "ipow",

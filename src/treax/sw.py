@@ -274,6 +274,7 @@ def periodic_to_pw(
     qol: ArrayLike,
     area: ArrayLike,
     poltype: str | None = None,
+    direction: int | None = None,
 ) -> jnp.ndarray:
     """Coefficient of a 2d periodic array of spherical waves as plane waves.
 
@@ -294,6 +295,7 @@ def periodic_to_pw(
         qol: Polarization of the spherical waves.
         area: Unit cell area.
         poltype: ``"helicity"`` or ``"parity"``; default ``treax._config.POLTYPE``.
+        direction: ``None`` (treams' flip), 1 (up) or -1 (down going plane waves).
 
     Returns:
         Complex array with the broadcast shape of all arguments.
@@ -304,9 +306,12 @@ def periodic_to_pw(
     kz = jnp.asarray(kz).astype(complex)
     k = jnp.sqrt(kx * kx + ky * ky + kz * kz)
     tau, pi = _tau_pi(l, m, kz / k)
-    kzs = jnp.where(kz == 0, 1e-20 + 1e-20j, kz)
-    flip = (jnp.imag(kzs) < 0) | ((jnp.imag(kzs) == 0) & (jnp.real(kzs) < 0))
-    kzs = jnp.where(flip, -kzs, kzs)
+    if direction is None:
+        kzs = jnp.where(kz == 0, 1e-20 + 1e-20j, kz)
+        flip = (jnp.imag(kzs) < 0) | ((jnp.imag(kzs) == 0) & (jnp.real(kzs) < 0))
+        kzs = jnp.where(flip, -kzs, kzs)
+    else:
+        kzs = jnp.where(kz == 0, 1e-20 + 1e-20j, kz * direction)
     phi = jnp.arctan2(ky, kx)
     pref = (
         _norm(l, m) * (-1j) ** l * jnp.exp(1j * m * phi) / (jnp.asarray(area) * k * kzs)

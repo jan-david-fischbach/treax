@@ -18,6 +18,7 @@ except PackageNotFoundError:  # pragma: no cover - running from a source tree
 
 jax.config.update("jax_enable_x64", True)
 
+from treax import _config as config  # noqa: E402
 from treax import (  # noqa: E402
     core,  # noqa: E402
     misc,
@@ -27,4 +28,4 @@ from treax._batch import map_k  # noqa: E402
 
 globals().update({name: getattr(core, name) for name in core.__all__})
 
-__all__ = [*core.__all__, "__version__", "core", "map_k", "misc", "special"]
+__all__ = [*core.__all__, "__version__", "config", "core", "map_k", "misc", "special"]

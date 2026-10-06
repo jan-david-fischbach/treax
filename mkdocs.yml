@@ -33,6 +33,7 @@ nav:
   - Migrating from treams: migration.md
   - Examples: examples.md
   - Performance: performance.md
+  - Complex frequencies: complex-frequencies.md
   - API reference:
       - High-level API: api/core.md
       - Operators and illuminations: api/operators.md

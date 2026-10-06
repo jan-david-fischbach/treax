@@ -35,7 +35,7 @@ from treax.core._bases import (
 from treax.core._material import Material
 from treax.core._operators import Expand, expand, expandlattice
 from treax.core._physicsarray import PhysicsArray, _merge_axes, _transparent
-from treax.core._util import HashableArray, is_concrete
+from treax.core._util import HashableArray, as_inexact, is_concrete
 
 __all__ = [
     "TMatrix",
@@ -251,7 +251,11 @@ class _TMatrixBase(PhysicsArray):
                 raise ValueError("global basis required")
         positions = jnp.atleast_2d(jnp.asarray(positions, float))
         if len(tmats) < positions.shape[0]:
-            warnings.warn("specified more positions than T-matrices", stacklevel=2)
+            warnings.warn(
+                f"specified more positions ({positions.shape[0]})"
+                f" than T-matrices ({len(tmats)})",
+                stacklevel=2,
+            )
         elif len(tmats) > positions.shape[0]:
             raise ValueError(
                 f"'{len(tmats)}' T-matrices but only '{positions.shape[0]}' positions"
@@ -376,7 +380,7 @@ class TMatrix(_TMatrixBase):
         radii = radii[None] if radii.ndim == 0 else radii  # (L,) or (L, K)
         if radii.shape[0] != len(materials) - 1:
             raise ValueError("incompatible lengths of radii and materials")
-        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        k0 = jnp.atleast_1d(as_inexact(k0))
         x = k0[:, None] * (radii[None, :] if radii.ndim == 1 else radii.T)
         params = [
             jnp.stack(jnp.broadcast_arrays(*(getattr(m, n) for m in materials)), -1)
@@ -408,7 +412,7 @@ class TMatrix(_TMatrixBase):
 
         Args:
             lmax: Maximal degree (static).
-            k0: Vacuum wave number, scalar or ``(K,)``.
+            k0: Vacuum wave number, scalar or ``(K,)``; real or complex.
             radii: Radii ``(S,)`` of ``S`` homogeneous spheres, or ``(S, L)`` shell
                 radii from the inside out.
             materials: ``L + 1`` materials from the inside out, shared by all
@@ -423,7 +427,7 @@ class TMatrix(_TMatrixBase):
         radii = radii[:, None] if radii.ndim == 1 else radii  # (S, L)
         if radii.ndim != 2:
             raise ValueError("radii must have shape (S,) or (S, L)")
-        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        k0 = jnp.atleast_1d(as_inexact(k0))  # complex frequencies, as sphere
         ns, nk = radii.shape[0], k0.shape[0]
         flat = [
             Material(*(jnp.tile(jnp.broadcast_to(getattr(m, n), (nk,)), ns)
@@ -599,12 +603,12 @@ class TMatrixC(_TMatrixBase):
             materials: ``L + 1`` materials from the inside out; the last one embeds.
         """
         materials = [Material(m) for m in materials]
-        kzs = jnp.atleast_1d(jnp.asarray(kzs, float))
+        kzs = jnp.atleast_1d(as_inexact(kzs))
         radii = jnp.asarray(radii, float)
         radii = radii[None] if radii.ndim == 0 else radii  # (L,) or (L, K)
         if radii.shape[0] != len(materials) - 1:
             raise ValueError("incompatible lengths of radii and materials")
-        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        k0 = jnp.atleast_1d(as_inexact(k0))
         rad = radii[None, None, :] if radii.ndim == 1 else radii.T[:, None, :]
         params = [
             jnp.stack(jnp.broadcast_arrays(*(getattr(m, n) for m in materials)), -1)
