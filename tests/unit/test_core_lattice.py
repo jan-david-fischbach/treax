@@ -252,6 +252,16 @@ class TestLatticeTransformations:
         with pytest.raises(ValueError, match="concrete"):
             f(jnp.array([1.0, 2.0, 3.0]))
 
+    def test_concrete_lattice_inside_jit(self):
+        # a concrete Lattice used inside jit: the volume check must not be staged
+        lat = Lattice.square(1.5)
+
+        @jax.jit
+        def f(x):
+            return Lattice(lat, "xy").lattice * x
+
+        np.testing.assert_allclose(f(2.0), 3 * np.eye(2))
+
 
 @pytest.mark.oracle
 class TestOracle:

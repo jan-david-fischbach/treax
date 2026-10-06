@@ -54,6 +54,7 @@ nav:
       - Lattice sums (E4): benchmarks/e4.7.md
       - Wave kernels (E5): benchmarks/e5.8.md
       - Examples (E7): benchmarks/e7.2.md
+      - treams-rs comparison: benchmarks/treams-rs.md
 not_in_nav: |
   adr/000-template.md
   benchmarks/*.md

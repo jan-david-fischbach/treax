@@ -167,3 +167,65 @@ def test_report_appends_section(run, tmp_path):
     assert text.startswith("# Benchmarks: x\n") and "ignored" not in text
     assert text.count("\n## ") == 2
     assert "--filter a" in text and "--filter b" in text
+
+
+# ------------------------------------------------- benchmarks/compare_treams_rs.py
+
+COMPARE_PY = RUN_PY.parent / "compare_treams_rs.py"
+
+
+@pytest.fixture(scope="module")
+def compare():
+    spec = importlib.util.spec_from_file_location("treax_bench_compare", COMPARE_PY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_compare_ncpus(compare):
+    assert compare._ncpus("0-7") == 8
+    assert compare._ncpus("0,2,4-5") == 4
+
+
+def test_compare_rel_diff(compare, tmp_path):
+    a, b, c = (tmp_path / f"{n}.npz" for n in "abc")
+    np.savez(a, x=np.array([1.0, 2.0]), y=np.array([1j]))
+    np.savez(b, x=np.array([1.0, 2.0 + 2e-12]), y=np.array([1j]))
+    np.savez(c, x=np.array([1.0]), y=np.array([1j]))
+    assert compare._rel_diff(a, b) == pytest.approx(1e-12)
+    assert np.isnan(compare._rel_diff(a, c))  # different shapes never agree
+
+
+def test_compare_table(compare):
+    rec = dict(case="c", params=dict(n=8), rel_diff=1e-15,
+               treax=dict(median_s=0.01, first_s=2.0),
+               treams_rs=dict(median_s=0.03))  # fmt: skip
+    missing = dict(case="c", params=dict(n=9), rel_diff=float("nan"), treax=None,
+                   treams_rs=dict(median_s=0.03))  # fmt: skip
+    rows = compare.format_table([rec, missing]).splitlines()
+    assert rows[2] == "| c | n=8 | 10 ms | 2 s | — | 30 ms | 3.00x | 1.0e-15 |"
+    assert rows[3].startswith("| c | n=9 | — | — | — | 30 ms | — |")
+
+
+def test_compare_cases_are_complete(compare):
+    for name, (grid, tx, rs) in compare.CASES.items():
+        assert grid and callable(tx) and callable(rs), name
+
+
+def test_compare_treax_case_agrees_with_itself(compare):
+    # the cheapest case end to end in-process, treax side only (treams-rs optional)
+    out = compare.child("sw.translate_matrix", "treax", dict(k=1, lmax=2),
+                        str(Path(pytest.importorskip("tempfile").mkdtemp()) / "o.npz"),
+                        min_time=0, repeat=1)  # fmt: skip
+    assert out["samples"] >= 1 and out["median_s"] > 0
+
+
+def test_compare_reused(compare, tmp_path):
+    path = tmp_path / "old.json"
+    rec = dict(case="c", params=dict(n=8, k=1), treams_rs=dict(median_s=0.5))
+    path.write_text(json.dumps(dict(meta=dict(cpu="x"), records=[rec])))
+    recs, meta = compare._reused(path)
+    assert meta == dict(cpu="x")
+    # keys do not depend on the order of the parameters
+    key = ("c", json.dumps(dict(k=1, n=8), sort_keys=True))
+    assert recs[key]["treams_rs"]["median_s"] == 0.5
