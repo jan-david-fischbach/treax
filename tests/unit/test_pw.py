@@ -4,10 +4,12 @@ References: treams' tests/unit/test_pw.py (ported, rel 1e-9) and live treams
 (oracle, random real/complex wave vectors, both polarization types).
 """
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import treax
 from treax import pw
 from treax.testing import check_transformations
 
@@ -125,3 +127,16 @@ class TestOracle:
         ours = pw.to_cw(kz.real[b], np.arange(-3, 4), 0, kxr[b], ky[b], kz.real[b], 0)
         ref = tpw.to_cw(kz.real[b], np.arange(-3, 4), 0, kxr[b], ky[b], kz.real[b], 0)
         np.testing.assert_allclose(ours, ref, rtol=1e-13, atol=1e-15)
+
+
+def test_to_sw_pole_under_jit():
+    # #147: kz / k of a normalized wave vector rounds to -1 - 1 ulp inside a jitted
+    # program (kz * rsqrt(k^2)); the real Legendre tables are NaN outside [-1, 1]
+    basis = treax.SphericalWaveBasis.default(4)
+
+    def coef(k0):
+        inc = treax.plane_wave(jnp.stack([0.0, 0.0, -k0]), 0, k0=k0, material=1)
+        return inc.expand(basis).data
+
+    for k0 in (2 * np.pi / 1000, 0.006, 1.3):
+        np.testing.assert_allclose(jax.jit(coef)(k0), coef(k0), rtol=1e-12, atol=1e-15)

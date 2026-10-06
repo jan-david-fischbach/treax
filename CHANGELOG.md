@@ -13,6 +13,22 @@
   for `cw.periodic_to_pw` and `sw.periodic_to_pw`. Deviations from treaaams: D43-D45.
   Known limitation: the shifted lattice sums (`*_shift`) are not continued below the
   real axis (neither in treaaams).
+- `TMatrix.spheres(lmax, k0, radii, materials)`: the T-matrices of many spheres from
+  one batched Mie call. Inside `jit` the Mie recurrences compile once instead of once
+  per sphere (64 spheres: 17 s to 1.5 s compile time).
+- Field maps of spherical-wave coefficients (`coefficients.efield(r)` and the other
+  fields) contract the coefficients with the radial and angular tables per origin
+  instead of forming the `(K, P, 3, N)` field matrix (3x faster for a 4-sphere,
+  8620-point map).
+- `T.interaction()` / `.solve()` and the lattice interaction use the block-diagonal
+  T-matrix of a cluster for `T C` (checked on the values; dense otherwise).
+- Vector spherical waves compute one radial table (the derivative from the same
+  table), one Legendre recurrence for `pi` and `tau`, and `exp(i m phi)` by
+  multiplication.
+- Fix: a concrete `Lattice` used inside `jax.jit` (for example a periodic array with a
+  fixed lattice in a jitted spectrum) no longer fails in the volume check.
+- `benchmarks/compare_treams_rs.py`: benchmark against treams-rs, with agreement
+  checks (docs/benchmarks/treams-rs.md).
 
 ## 0.1.0 (2026-10-02)
 

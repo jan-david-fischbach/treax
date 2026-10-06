@@ -14,6 +14,8 @@ Closes #
 
 ## Benchmarks
 <!-- paste the benchmarks/run.py table (CPU; GPU if available) -->
+- [ ] performance changes: before/after on the same machine and CPU set, warm and
+      first-call (compile) times, results checked to agree; slower cases kept
 
 ## Docs
 - [ ] docs/PORTING_MAP.md status updated

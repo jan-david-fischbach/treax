@@ -35,13 +35,20 @@ from jax.typing import ArrayLike
 
 from treax.special._bessel_cyl import hankel1_table, jv_table
 from treax.special._bessel_sph import (
-    spherical_hankel1_d_table,
+    _derivative,
+    _j_at_zero,
     spherical_hankel1_table,
-    spherical_jn_d_table,
     spherical_jn_table,
 )
 from treax.special._gather import compact, take_static
-from treax.special._legendre import pi_fun_table, sph_harm_table, tau_fun_table
+from treax.special._legendre import (
+    _pi_from,
+    _tau_from,
+    _w,
+    azimuthal_phase,
+    sph_harm_table,
+)
+from treax.special._legendre import _table as _legendre_table
 from treax.special._misc import csqrt
 from treax.special._recurrence import check_order
 
@@ -92,16 +99,16 @@ def _pref(lmax, phi):
     l = np.arange(lmax + 1)  # noqa: E741
     with np.errstate(divide="ignore"):
         inv = np.where(l > 0, 1 / np.sqrt(l * (l + 1.0)), 0.0)[:, None]
-    m = np.arange(-lmax, lmax + 1)
-    return 1j * jnp.asarray(inv) * jnp.exp(1j * m * phi[..., None])[..., None, :]
+    return 1j * jnp.asarray(inv) * azimuthal_phase(lmax, phi)[..., None, :]
 
 
 def _pi_tau(lmax, theta, phi):
     theta, phi = jnp.broadcast_arrays(_float(theta), _float(phi))
     x = jnp.cos(theta)
-    pi = pi_fun_table(lmax, x, normalized=True)
-    tau = tau_fun_table(lmax, x, normalized=True)
-    return _pref(lmax, phi) * pi, _pref(lmax, phi) * tau
+    w = _w(x)
+    p = _legendre_table(lmax, x, w, True)  # one recurrence for pi and tau
+    pref = _pref(lmax, phi)
+    return pref * _pi_from(p, x, w, True), pref * _tau_from(p, x, True)
 
 
 def vsh_X_table(lmax: int, theta: ArrayLike, phi: ArrayLike) -> jnp.ndarray:
@@ -260,13 +267,15 @@ def vsh_Z(l: ArrayLike, m: ArrayLike, theta: ArrayLike, phi: ArrayLike):  # noqa
 def _radial(lmax, kr, regular):
     """``z_l``, ``z_l / kr`` and ``z_l / kr + z_l'`` for ``l = 0 .. lmax``."""
     kr = jnp.asarray(kr)
+    # the derivative comes from the same table (DLMF 10.51.2), not a second one
     if regular:
+        kr = kr.astype(jnp.result_type(kr.dtype, float))
         z = spherical_jn_table(lmax + 1, kr)
-        zd = spherical_jn_d_table(lmax, kr)
+        zd = _derivative(z, kr, _j_at_zero(lmax + 2, z.dtype))[..., : lmax + 1]
     else:
         kr = kr.astype(jnp.result_type(kr.dtype, complex))
         z = spherical_hankel1_table(lmax + 1, kr)
-        zd = spherical_hankel1_d_table(lmax, kr)
+        zd = _derivative(z, kr, None)[..., : lmax + 1]
     l = np.arange(1, lmax + 1)  # noqa: E741
     zx = (z[..., : lmax - 1 + 1] + z[..., 2 : lmax + 2]) / (2 * l + 1.0)
     zx = jnp.concatenate([jnp.zeros_like(z[..., :1]), zx], -1)  # l = 0: unused
@@ -280,12 +289,28 @@ def _wave_tables(lmax, kr, theta, phi, regular):
     return _wave_tables_jit(lmax, kr, theta, phi, regular)
 
 
-def _wave_core(lmax, kr, theta, phi, regular):
+def _wave_parts(lmax, kr, theta, phi, regular):
+    """Factors of the ``M`` and ``N`` tables, each evaluated once.
+
+    Returns the radial tables ``z, zx, zn`` (``(*kr.shape, lmax + 1)``, see
+    :func:`_radial`) and the angular tables ``c pi``, ``c tau`` and ``i Y`` (``(*shape,
+    lmax + 1, 2 lmax + 1)``, from one Legendre recurrence for ``pi`` and ``tau``), so
+    that ``X = [0, i c pi, -c tau]``, ``Y = [0, c tau, i c pi]``, ``Z = [i Y, 0, 0]``.
+    """
     theta, phi = jnp.broadcast_arrays(_float(theta), _float(phi))
-    z, zx, zn = (t[..., :, None, None] for t in _radial(lmax, kr, regular))
-    x = vsh_X_table(lmax, theta, phi)
-    y = vsh_Y_table(lmax, theta, phi)
-    zz = vsh_Z_table(lmax, theta, phi)
+    z, zx, zn = _radial(lmax, kr, regular)
+    cpi, ctau = _pi_tau(lmax, theta, phi)
+    iy = 1j * sph_harm_table(lmax, phi, theta)  # Z_lm[0] (vsh_Z_table)
+    return z, zx, zn, cpi, ctau, iy
+
+
+def _wave_core(lmax, kr, theta, phi, regular):
+    z, zx, zn, cpi, ctau, iy = _wave_parts(lmax, kr, theta, phi, regular)
+    z, zx, zn = (t[..., :, None, None] for t in (z, zx, zn))
+    zero = jnp.zeros_like(cpi)
+    x = jnp.stack([zero, 1j * cpi, -ctau], -1)
+    y = jnp.stack([zero, ctau, 1j * cpi], -1)
+    zz = jnp.stack([iy, jnp.zeros_like(iy), jnp.zeros_like(iy)], -1)
     ll = np.arange(lmax + 1)
     root = jnp.asarray(np.sqrt(ll * (ll + 1.0)))[:, None, None]
     return z * x, root * zx * zz + zn * y
