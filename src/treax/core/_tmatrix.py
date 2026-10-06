@@ -61,6 +61,10 @@ def _material_chiral(material) -> bool:
         return True
 
 
+#: smallest number of modes for the block path (dense is faster below, measured on CPU)
+_BLOCK_MIN_MODES = 512
+
+
 def _blockdiag_matmul(t, c, pidx):
     """``t @ c`` exploiting a block-diagonal ``t`` (one block per origin ``pidx``).
 
@@ -73,7 +77,8 @@ def _blockdiag_matmul(t, c, pidx):
     pidx = np.asarray(pidx)
     npos = int(pidx.max(initial=0)) + 1
     counts = np.bincount(pidx, minlength=npos)
-    if npos < 2 or np.any(counts != counts[0]):
+    # small systems: the dense product is cheaper than the check and the gathers
+    if npos < 2 or len(pidx) < _BLOCK_MIN_MODES or np.any(counts != counts[0]):
         return t @ c
     idx = np.stack([np.flatnonzero(pidx == p) for p in range(npos)])  # (P, n)
     rows, cols = idx[:, :, None], idx[:, None, :]
