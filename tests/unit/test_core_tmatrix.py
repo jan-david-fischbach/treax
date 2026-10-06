@@ -11,6 +11,7 @@ import pytest
 
 import treax
 from treax import TMatrix
+from treax.testing import RTOL_TIGHT
 
 
 def isclose(a, b, rel_tol=1e-09, abs_tol=0.0):
@@ -131,8 +132,12 @@ class TestInteractionBlocks:
                                        rtol=1e-13, atol=1e-15)  # fmt: skip
             out = jax.jit(lambda t: t.interaction().data)(t)
             np.testing.assert_allclose(out, self._ref(t), rtol=1e-13, atol=1e-15)
-        ref = TMatrix(np.linalg.solve(self._ref(tm), tm.data), tm.k0, tm.basis)
-        np.testing.assert_allclose(tm.interaction.solve().data, ref.data, rtol=1e-12)
+        ref = np.linalg.solve(self._ref(tm), tm.data)
+        # against the matrix scale: entries ~1e-8 of the largest one carry the LU's
+        # rounding, which differs between numpy's and XLA's LAPACK calls
+        atol = RTOL_TIGHT * np.max(np.abs(ref))
+        out = tm.interaction.solve().data
+        np.testing.assert_allclose(out, ref, rtol=RTOL_TIGHT, atol=atol)
 
     def test_unequal_blocks(self):
         k0 = 1.0
