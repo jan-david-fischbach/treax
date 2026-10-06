@@ -92,6 +92,67 @@ CUDA_VISIBLE_DEVICES=0 uv run python benchmarks/compare_treams_rs.py --platform 
   first program in a process; the kernels are cached across processes only with the
   persistent compilation cache, docs/performance.md).
 
+## First call and the persistent compilation cache
+
+First call = trace + compile + first run in a fresh process (treams-rs: its first call). "cached":
+a fresh process whose persistent compilation cache (`jax_compilation_cache_dir`) an earlier
+run filled; tracing still runs, XLA compilation is read from disk. treax at
+`f2bf1a3`, same CPUs / GPU as above; treams-rs not rerun except for the
+new qBIC cases.
+
+```bash
+uv run --with treams-rs python benchmarks/compare_treams_rs.py --jax-cache --reuse after.json
+CUDA_VISIBLE_DEVICES=0 uv run python benchmarks/compare_treams_rs.py --platform cuda \
+    --jax-cache --reuse cpu_cache.json
+```
+
+| case | params | treams-rs first | treax CPU first | CPU cached | treax GPU first | GPU cached |
+|---|---|---|---|---|---|---|
+| special.spherical_jn | n=10000 lmax=10 | 20.9 ms | 301 ms | 191 ms | 8.52 s | 8.28 s |
+| special.spherical_jn | n=1000000 lmax=10 | 2.01 s | 791 ms | 664 ms | 8.74 s | 8.26 s |
+| sw.translate_matrix | k=1 lmax=4 | 2.07 ms | 454 ms | 302 ms | 8.8 s | 8.37 s |
+| sw.translate_matrix | k=1 lmax=10 | 11.7 ms | 885 ms | 729 ms | 9.36 s | 8.79 s |
+| sw.translate_matrix | k=64 lmax=10 | 564 ms | 1.03 s | 796 ms | 9.4 s | 8.85 s |
+| sphere.spectrum | k=1 lmax=10 | 3 ms | 618 ms | 259 ms | 994 ms | 283 ms |
+| sphere.spectrum | k=100 lmax=10 | 115 ms | 723 ms | 311 ms | 1.05 s | 285 ms |
+| cluster.xs | n=8 lmax=3 k=1 | 98.8 ms | 1.78 s | 852 ms | 2.45 s | 819 ms |
+| cluster.xs | n=64 lmax=3 k=1 | 874 ms | 2.54 s | 1.38 s | 3.6 s | 1.46 s |
+| cluster.xs | n=8 lmax=3 k=32 | 393 ms | 2.04 s | 998 ms | 2.22 s | 829 ms |
+| cluster.xs | n=64 lmax=3 k=16 | 12.1 s | 7.51 s | 6.08 s | 5.76 s | 2.65 s |
+| cluster.xs | n=216 lmax=3 k=1 | 13.6 s | 9.33 s | 7.56 s | 9.19 s | 3.12 s |
+| cluster.field | npts=101 lmax=3 | 110 ms | 2.35 s | 1.04 s | 3.77 s | 1 s |
+| array.spectrum | k=1 lmax=3 | 60.8 ms | 8.79 s | 2.2 s | 19.3 s | 2.07 s |
+| array.spectrum | k=20 lmax=3 | 179 ms | 10.9 s | 2.32 s | 16.9 s | 1.95 s |
+| cluster.grad | n=8 lmax=2 k=1 | 2.82 s | 3.05 s | 1.47 s | 5.93 s | 1.36 s |
+| cluster.grad | n=8 lmax=2 k=16 | 8.38 s | 3.11 s | 1.56 s | 5.05 s | 1.47 s |
+| qbic.asymmetry_map | kind=asymmetry nwl=200 n=20 lmax=3 | 35.9 s | 119 s | 96.7 s | 73.2 s | 7.04 s |
+| qbic.angle_map | kind=angle nwl=200 n=20 lmax=3 | 42.8 s | 119 s | 96.9 s | 67.5 s | 7.36 s |
+
+- The cache shortens the CPU first call 1.2-4.7x (most for the lattice cases, whose
+  programs are large) and the GPU first call up to 10x. Tracing remains, and on the GPU
+  about 8 s of CUDA start-up per process, so small single calls stay far behind
+  treams-rs on the first call.
+
+## qBIC metasurface maps
+
+treams' documentation has no qBIC example, so these are new: transmission of a square
+array (pitch 450 nm) of silicon sphere dimers along x (radii 95 nm +- dr/2, lmax 3) at
+650-950 nm. The radius difference turns a symmetry-protected bound state in the
+continuum into a quasi-BIC near 710 nm. `qbic.asymmetry_map` scans 200 wavelengths x
+20 asymmetries dr = 0..20 nm at normal incidence, `qbic.angle_map` 200 wavelengths x 20
+angles 0-25 deg (s polarized, dr = 10 nm): 4000 configurations each, in jitted chunks
+of 500 (treams-rs: one configuration after the other).
+
+| case | treams-rs (CPU) | treax CPU | treax GPU | rel. diff (CPU vs treams-rs) |
+|---|---|---|---|---|
+| qbic.asymmetry_map | 36.7 s | 92.8 s (0.39x) | 3.53 s (10.4x) | 1e-13 |
+| qbic.angle_map | 42.8 s | 92.4 s (0.46x) | 3.56 s (12.0x) | 6e-13 |
+
+The CPU numbers expose a weakness of the shifted lattice sums of a two-sphere cell
+(#150): they computed branches and Kambe orders that were then discarded. With the fix
+(#151) both maps take 22.4 s and 22.6 s on the CPU (first call 36 s), faster than
+treams-rs.
+
 ## Notes
 
 - `array.spectrum` failed in treax before: a concrete `Lattice` inside `jit` hit a staged

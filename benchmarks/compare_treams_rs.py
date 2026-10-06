@@ -14,6 +14,10 @@ timed eagerly (it has no compilation step); ``first_s`` is its first call. Input
 identical; each child saves its result, and the parent reports the relative
 difference between the two libraries before reporting any time.
 
+``--jax-cache`` also times treax's first call in a fresh process whose persistent
+compilation cache the timed run populated (tracing still runs, XLA compilation is
+read from the cache).
+
 ``--platform cuda`` runs treax on the GPU; with ``--reuse old.json`` the treams-rs times
 come from an earlier run (treams-rs is CPU only), and the GPU results are checked
 against treax on the CPU instead.
@@ -372,6 +376,90 @@ def rs_grad(n, lmax, k):
     return fn
 
 
+# ---- qBIC metasurface maps -----------------------------------------------------------
+#
+# A square array (pitch 450 nm) of silicon sphere dimers along x. A radius difference
+# dr between the two spheres turns a symmetry-protected bound state in the continuum
+# into a quasi-BIC near 710 nm whose width grows with dr. Below the diffraction limit
+# only the zeroth order propagates, so the S-matrix uses only that order. Every
+# (wavelength, asymmetry) or (wavelength, angle) pair is one configuration; treax puts
+# them on the K axis and evaluates jitted chunks of 500, treams-rs loops.
+
+QBIC_PITCH, QBIC_R0, QBIC_EPS = 450.0, 95.0, 12.25 + 0.001j
+QBIC_POS = np.array([[-QBIC_PITCH / 4, 0, 0], [QBIC_PITCH / 4, 0, 0]])
+QBIC_CHUNK = 500
+
+
+def _qbic_configs(kind, nwl, n):
+    """Flattened ``k0, kpar (along y), r1, r2`` of all configurations."""
+    k0 = 2 * np.pi / np.linspace(650, 950, nwl)
+    if kind == "asymmetry":
+        dr = np.linspace(0, 20, n)
+        kk, dd = np.meshgrid(k0, dr, indexing="ij")
+        kk, dd = kk.ravel(), dd.ravel()
+        kpar = np.zeros((kk.size, 2))
+    else:  # angle of incidence in the yz plane (s polarized, E along the dimer)
+        th = np.radians(np.linspace(0, 25, n))
+        kk, tt = np.meshgrid(k0, th, indexing="ij")
+        kk, tt = kk.ravel(), tt.ravel()
+        dd = np.full(kk.size, 10.0)
+        kpar = np.stack([np.zeros(kk.size), kk * np.sin(tt)], -1)
+    return kk, kpar, QBIC_R0 + dd / 2, QBIC_R0 - dd / 2
+
+
+def tx_qbic(kind, nwl, n, lmax):
+    import jax
+    import jax.numpy as jnp
+
+    import treax
+
+    lattice = treax.Lattice.square(QBIC_PITCH)
+    mats = [treax.Material(QBIC_EPS), treax.Material()]
+    orders = np.array([[0, 0]])  # static: the traced kpar keeps the basis fixed
+
+    def model(k0, kpar, r1, r2, nshells=None):
+        s1 = treax.TMatrix.sphere(lmax, k0, r1[None], mats)  # one radius per entry
+        s2 = treax.TMatrix.sphere(lmax, k0, r2[None], mats)
+        cell = treax.TMatrix.cluster([s1, s2], QBIC_POS)
+        arr = cell.latticeinteraction.solve(lattice, kpar, nshells=nshells)
+        pwb = treax.PlaneWaveBasisByComp.diffr_orders(kpar, lattice, orders=orders)
+        plw = treax.plane_wave(kpar, [1, 0, 0], k0=k0, basis=pwb, material=1)
+        return treax.SMatrices.from_array(arr, pwb).tr(plw)[0]
+
+    cfg = _qbic_configs(kind, nwl, n)
+    nshells = treax.lattice.estimate_nshells(model, *cfg)
+    chunk = jax.jit(lambda *c: model(*c, nshells=nshells))
+
+    def fn(*cfg):
+        ts = [chunk(*(jnp.asarray(c[i : i + QBIC_CHUNK]) for c in cfg))
+              for i in range(0, cfg[0].shape[0], QBIC_CHUNK)]  # fmt: skip
+        return {"t": jnp.concatenate(ts).reshape(nwl, n)}
+
+    return fn, cfg
+
+
+def rs_qbic(kind, nwl, n, lmax):
+    import treams_rs as tr
+
+    lattice = tr.Lattice.square(QBIC_PITCH)
+    cfg = _qbic_configs(kind, nwl, n)
+
+    def fn():
+        t = []
+        for k0, kpar, r1, r2 in zip(*cfg, strict=True):
+            spheres = [tr.sphere_tmatrix(k0=k0, lmax=lmax, radius=r, material=QBIC_EPS)
+                       for r in (r1, r2)]  # fmt: skip
+            cell = tr.Cluster(spheres, positions=QBIC_POS)
+            resp = tr.solve_periodic(cell, lattice=lattice, kpar=kpar)
+            ports = tr.PlaneWavePorts.diffr_orders(kpar, lattice, 1e-4)
+            kz = np.sqrt(k0**2 - kpar[1] ** 2)
+            inc = tr.plane_wave(direction=[0, kpar[1], kz], pol=[1, 0, 0], k0=k0)
+            t.append(resp.to_smatrix(ports).power(inc).transmission)
+        return {"t": np.array(t).reshape(nwl, n)}
+
+    return fn
+
+
 CASES = {
     "special.spherical_jn": (
         [dict(n=10_000, lmax=10), dict(n=1_000_000, lmax=10)],
@@ -390,6 +478,9 @@ CASES = {
         [dict(k=1, lmax=3), dict(k=20, lmax=3)], tx_array, rs_array),
     "cluster.grad": (
         [dict(n=8, lmax=2, k=1), dict(n=8, lmax=2, k=16)], tx_grad, rs_grad),
+    "qbic.asymmetry_map": (
+        [dict(kind="asymmetry", nwl=200, n=20, lmax=3)], tx_qbic, rs_qbic),
+    "qbic.angle_map": ([dict(kind="angle", nwl=200, n=20, lmax=3)], tx_qbic, rs_qbic),
 }  # fmt: skip
 
 
@@ -412,6 +503,12 @@ def child(name, lib, params, out_npz, min_time, repeat):
     _, tx_build, rs_build = CASES[name]
     if lib == "treax":
         import jax
+
+        cache = os.environ.get("TREAX_BENCH_JAX_CACHE")
+        if cache:  # persistent compilation cache (populated by an earlier process)
+            jax.config.update("jax_compilation_cache_dir", cache)
+            jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
+            jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
 
         fn_, args = tx_build(**params)
 
@@ -474,8 +571,8 @@ def _gpu_name():
 def _reused(path):
     """treams-rs measurements of an earlier run, by (case, params)."""
     data = json.loads(Path(path).read_text())
-    recs = {(r["case"], json.dumps(r["params"], sort_keys=True)): r["treams_rs"]
-            for r in data["records"]}  # fmt: skip
+    recs = {(r["case"], json.dumps(r["params"], sort_keys=True)): r
+            for r in data["records"] if r.get("treams_rs")}  # fmt: skip
     return recs, data["meta"]
 
 
@@ -487,13 +584,16 @@ def _ncpus(spec):
     return n
 
 
-def run_one(name, lib, params, cpus, min_time, repeat, tmp, platform="cpu"):
+def run_one(name, lib, params, cpus, min_time, repeat, tmp, platform="cpu",
+            cache=None):  # fmt: skip
     tag = f"{lib}-{platform}-{abs(hash(str(params)))}"
     out_npz = os.path.join(tmp, f"{name}-{tag}.npz")
     cmd = [sys.executable, __file__, "--child", name, lib, json.dumps(params), out_npz,
            "--min-time", str(min_time), "--repeat", str(repeat)]  # fmt: skip
     # treams-rs is CPU only; JAX_PLATFORMS also keeps its JAX adapter on the CPU
     env = dict(os.environ, JAX_PLATFORMS="cpu" if lib == "treams_rs" else platform)
+    if cache:
+        env["TREAX_BENCH_JAX_CACHE"] = cache
     if cpus:
         cmd = ["taskset", "-c", cpus, *cmd]
         env["TREAMS_RS_NUM_THREADS"] = str(_ncpus(cpus))
@@ -511,16 +611,17 @@ def _fmt(s):
 
 
 def format_table(records):
-    lines = ["| case | params | treax warm | treax first (compile) | treams-rs | "
-             "treams-rs / treax | rel. diff |",
-             "|---|---|---|---|---|---|---|"]  # fmt: skip
+    lines = ["| case | params | treax warm | treax first (compile) | treax first "
+             "(cached) | treams-rs | treams-rs / treax | rel. diff |",
+             "|---|---|---|---|---|---|---|---|"]  # fmt: skip
     for r in records:
         tx, rs = r.get("treax"), r.get("treams_rs")
         ratio = rs["median_s"] / tx["median_s"] if tx and rs else None
         p = " ".join(f"{k}={v}" for k, v in r["params"].items())
         lines.append(
             f"| {r['case']} | {p} | {_fmt(tx and tx['median_s'])} | "
-            f"{_fmt(tx and tx['first_s'])} | {_fmt(rs and rs['median_s'])} | "
+            f"{_fmt(tx and tx['first_s'])} | {_fmt(tx and tx.get('first_cached_s'))} | "
+            f"{_fmt(rs and rs['median_s'])} | "
             f"{f'{ratio:.2f}x' if ratio else '—'} | "
             f"{r['rel_diff']:.1e} |"
         )
@@ -543,6 +644,11 @@ def main(argv=None):
         help="take the treams-rs times from an earlier --out file instead of running "
         "treams-rs; agreement is then checked against treax on the CPU (which that "
         "run checked against treams-rs)",
+    )  # fmt: skip
+    ap.add_argument(
+        "--jax-cache", action="store_true",
+        help="also time treax's first call in a fresh process with the persistent "
+        "compilation cache that the timed run populated (first_cached_s)",
     )  # fmt: skip
     a = ap.parse_args(argv)
     if a.child:
@@ -568,22 +674,39 @@ def main(argv=None):
             for params in grid:
                 rec = dict(case=name, params=params)
                 npzs = {}
+                key = (name, json.dumps(params, sort_keys=True))
+                old = (reused or {}).get(key)
+                # one cache per case: a later case with the same program shapes would
+                # otherwise find it compiled and its "cold" first call would hit
+                tag = f"{name}-{abs(hash(json.dumps(params, sort_keys=True)))}"
+                cache = os.path.join(tmp, f"jax-cache-{tag}") if a.jax_cache else None
                 for lib in a.libs.split(","):
-                    if reused is not None and lib == "treams_rs":
-                        key = (name, json.dumps(params, sort_keys=True))
-                        rec[lib] = reused.get(key)
+                    if old is not None and lib == "treams_rs":
+                        rec[lib] = old["treams_rs"]  # not rerun
                         continue
                     rec[lib], npzs[lib] = run_one(
                         name, lib, params, a.cpus, a.min_time, a.repeat, tmp,
-                        a.platform,
+                        a.platform, cache,
                     )  # fmt: skip
-                if reused is not None:  # reference: one untimed treax CPU call
+                    if lib == "treax" and cache and rec[lib]:
+                        # a fresh process: trace again, compile from the cache
+                        hot, _ = run_one(name, lib, params, a.cpus, 0, 1, tmp,
+                                         a.platform, cache)  # fmt: skip
+                        rec[lib]["first_cached_s"] = hot and hot["first_s"]
+                if npzs.get("treams_rs"):
+                    ref = "treams_rs"
+                elif a.platform == "cpu" and old is not None:
+                    ref = None  # same treax code on the same CPU: keep the old check
+                    rec["rel_diff"] = old["rel_diff"]
+                    rec["rel_diff_vs"] = "treams-rs (reused run)"
+                else:  # reference: one untimed treax CPU call
                     _, npzs["ref"] = run_one(name, "treax", params, a.cpus, 0, 1, tmp)
+                    ref = "ref"
                     rec["rel_diff_vs"] = "treax-cpu"
-                ref = "ref" if reused is not None else "treams_rs"
-                rec["rel_diff"] = (_rel_diff(npzs["treax"], npzs[ref])
-                                   if npzs.get("treax") and npzs.get(ref)
-                                   else float("nan"))  # fmt: skip
+                if ref is not None:
+                    rec["rel_diff"] = (_rel_diff(npzs["treax"], npzs[ref])
+                                       if npzs.get("treax") and npzs.get(ref)
+                                       else float("nan"))  # fmt: skip
                 records.append(rec)
                 print(format_table([rec]).splitlines()[-1], flush=True)
     table = format_table(records)

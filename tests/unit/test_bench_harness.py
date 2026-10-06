@@ -203,8 +203,8 @@ def test_compare_table(compare):
     missing = dict(case="c", params=dict(n=9), rel_diff=float("nan"), treax=None,
                    treams_rs=dict(median_s=0.03))  # fmt: skip
     rows = compare.format_table([rec, missing]).splitlines()
-    assert rows[2] == "| c | n=8 | 10 ms | 2 s | 30 ms | 3.00x | 1.0e-15 |"
-    assert rows[3].startswith("| c | n=9 | — | — | 30 ms | — |")
+    assert rows[2] == "| c | n=8 | 10 ms | 2 s | — | 30 ms | 3.00x | 1.0e-15 |"
+    assert rows[3].startswith("| c | n=9 | — | — | — | 30 ms | — |")
 
 
 def test_compare_cases_are_complete(compare):
@@ -227,4 +227,5 @@ def test_compare_reused(compare, tmp_path):
     recs, meta = compare._reused(path)
     assert meta == dict(cpu="x")
     # keys do not depend on the order of the parameters
-    assert recs[("c", json.dumps(dict(k=1, n=8), sort_keys=True))]["median_s"] == 0.5
+    key = ("c", json.dumps(dict(k=1, n=8), sort_keys=True))
+    assert recs[key]["treams_rs"]["median_s"] == 0.5
