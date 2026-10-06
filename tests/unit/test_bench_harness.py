@@ -194,6 +194,10 @@ def test_compare_rel_diff(compare, tmp_path):
     np.savez(c, x=np.array([1.0]), y=np.array([1j]))
     assert compare._rel_diff(a, b) == pytest.approx(1e-12)
     assert np.isnan(compare._rel_diff(a, c))  # different shapes never agree
+    d = tmp_path / "d.npz"
+    np.savez(d, x=np.array([1.0, np.nan]), y=np.array([1j]))
+    assert np.isnan(compare._rel_diff(d, a))  # a NaN is never agreement
+    assert np.isnan(compare._rel_diff(a, d))
 
 
 def test_compare_table(compare):
