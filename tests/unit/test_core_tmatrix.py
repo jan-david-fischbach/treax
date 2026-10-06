@@ -91,6 +91,14 @@ class TestSpheres:
             assert tm.material == ref.material
             np.testing.assert_array_equal(tm.data, ref.data)
 
+    def test_complex_frequency(self):
+        k0 = jnp.array([1.0 - 0.05j, 1.4 + 0.02j])
+        many = TMatrix.spheres(2, k0, [0.3, 0.4], [4 + 0.1j, 1])
+        for tm, r in zip(many, [0.3, 0.4], strict=True):
+            ref = TMatrix.sphere(2, k0, r, [4 + 0.1j, 1])
+            np.testing.assert_array_equal(tm.k0, ref.k0)
+            np.testing.assert_array_equal(tm.data, ref.data)
+
     def test_grad(self):
         def f(radii):
             tms = TMatrix.spheres(2, 1.1, radii, [4 + 0.1j, 1])

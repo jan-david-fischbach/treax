@@ -412,7 +412,7 @@ class TMatrix(_TMatrixBase):
 
         Args:
             lmax: Maximal degree (static).
-            k0: Vacuum wave number, scalar or ``(K,)``.
+            k0: Vacuum wave number, scalar or ``(K,)``; real or complex.
             radii: Radii ``(S,)`` of ``S`` homogeneous spheres, or ``(S, L)`` shell
                 radii from the inside out.
             materials: ``L + 1`` materials from the inside out, shared by all
@@ -427,7 +427,7 @@ class TMatrix(_TMatrixBase):
         radii = radii[:, None] if radii.ndim == 1 else radii  # (S, L)
         if radii.ndim != 2:
             raise ValueError("radii must have shape (S,) or (S, L)")
-        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        k0 = jnp.atleast_1d(as_inexact(k0))  # complex frequencies, as sphere
         ns, nk = radii.shape[0], k0.shape[0]
         flat = [
             Material(*(jnp.tile(jnp.broadcast_to(getattr(m, n), (nk,)), ns)
