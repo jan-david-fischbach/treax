@@ -1,7 +1,25 @@
+# `uv tool install pre-commit && pre-commit install`; CI (lint job) runs every hook
+# on all files with `pre-commit run --all-files`.
 repos:
+  # File hygiene (adopted from treams-rs)
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+        args: [--unsafe]  # mkdocs.yml uses python tags
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1000]  # golden files stay below 1 MB (test_golden_policy)
+      - id: detect-private-key
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.16.9
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: [--fix]
       - id: ruff-format
