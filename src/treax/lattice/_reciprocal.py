@@ -180,6 +180,27 @@ def _sum(dim, n, b, k, kpar, r, terms_fn):
     return R._block_sum(term, dim, n)
 
 
+def _special_or_both(special, special_fn, general_fn, mask):
+    """``where(mask(special), special_fn(), general_fn())``, skipping ``general_fn``.
+
+    The shifted sums have a cheap special case (a shift in the lattice plane or on
+    the lattice line, ``special``) and an expensive general one; computing both and
+    selecting doubled the cost of in-plane arrays such as dimer metasurfaces. When
+    every entry is special (``lax.cond`` on the values), only ``special_fn`` runs;
+    otherwise both run and are selected, as before. Under ``vmap`` the predicate is
+    batched and both run.
+    """
+    out = jax.eval_shape(general_fn)
+
+    def only():
+        return jnp.broadcast_to(special_fn(), out.shape).astype(out.dtype)
+
+    def both():
+        return jnp.where(mask(special), special_fn(), general_fn())
+
+    return jax.lax.cond(jnp.all(special), only, both)
+
+
 def _val(beta, eta):
     """``(beta^2 - 1) / (2 eta^2)``; ``eta (...)`` against ``beta (..., P)``."""
     return (beta * beta - 1) / (2 * eta[..., None] ** 2)
@@ -394,7 +415,8 @@ def _redintkambe(nmax, val, kappa, odd):
     x = jnp.sqrt(-2 * jnp.where(zero, 1.0, val) * kappa**2 + 0j)
     ns = np.arange(nmax + 1)
     hi = -1 if odd else 0
-    tab = intkambe_table(hi - 2 * nmax, hi, x, (-1j / kappa))[..., ::-2]  # order n
+    # one parity, highest first (order n)
+    tab = intkambe_table(hi - 2 * nmax, hi, x, (-1j / kappa), step=2)[..., ::-1]
     nu = -ns if odd else 0.5 - ns
     out = 2 * tab * kappa[..., None] ** (2 * nu)
     at0 = np.array([_redinc_at_zero(v) for v in nu])
@@ -473,7 +495,6 @@ def _core_rec_sw2d_shift(lmax, n, k, eta, kpar, a, r):
         t = _poly_terms(coef, w, -krz, beta, lmax)
         return t * jnp.exp(1j * ms * phi[..., None, None])
 
-    s = _sum(2, n, b, k, kpar, r[..., :2], terms)
     pref = np.zeros((lmax + 1, 2 * lmax + 1), complex)
     for l in range(lmax + 1):  # noqa: E741
         for m in range(-l, l + 1):
@@ -483,9 +504,15 @@ def _core_rec_sw2d_shift(lmax, n, k, eta, kpar, a, r):
                 * math.exp(0.5 * (math.lgamma(l + m + 1) + math.lgamma(l - m + 1)))
                 / (-2) ** l
             )
-    s = s * pref / (jnp.abs(volume(a)) * k**2)[..., None, None]
-    s2 = R._CORES["rec_sw2d"](lmax, n, k, eta, kpar, a, r[..., :2])
-    return jnp.where(inplane[..., None, None], s2, s)
+
+    def general():
+        s = _sum(2, n, b, k, kpar, r[..., :2], terms)
+        return s * pref / (jnp.abs(volume(a)) * k**2)[..., None, None]
+
+    def special():
+        return R._CORES["rec_sw2d"](lmax, n, k, eta, kpar, a, r[..., :2])
+
+    return _special_or_both(inplane, special, general, lambda c: c[..., None, None])
 
 
 @R._core
@@ -503,7 +530,6 @@ def _core_rec_sw1d_shift(lmax, n, k, eta, kpar, a, r):
         w = _redintkambe(lmax, _branch(_val(beta, eta)), krho * eta, odd=True)
         return _poly_terms(coef, w * macc[..., None, :], krho, beta, lmax)
 
-    s = _sum(1, n, b, k, kpar, r[..., 2], terms)
     pref = np.zeros((lmax + 1, 2 * lmax + 1), complex)
     for l in range(lmax + 1):  # noqa: E741
         for m in range(-l, l + 1):
@@ -515,11 +541,17 @@ def _core_rec_sw1d_shift(lmax, n, k, eta, kpar, a, r):
                 / 2
             )
     ms = np.arange(-lmax, lmax + 1)
-    phase = jnp.exp(1j * ms * jnp.arctan2(-r[..., 1], -r[..., 0])[..., None])
-    s = s * pref * phase[..., None, :] / (jnp.abs(a) * k)[..., None, None]
-    s1 = R._CORES["rec_sw1d"](lmax, n, k, eta, kpar, a, r[..., 2])
-    s1 = jnp.where(ms == 0, s1[..., None], 0)
-    return jnp.where(onaxis[..., None, None], s1, s)
+
+    def general():
+        s = _sum(1, n, b, k, kpar, r[..., 2], terms)
+        phase = jnp.exp(1j * ms * jnp.arctan2(-r[..., 1], -r[..., 0])[..., None])
+        return s * pref * phase[..., None, :] / (jnp.abs(a) * k)[..., None, None]
+
+    def special():
+        s1 = R._CORES["rec_sw1d"](lmax, n, k, eta, kpar, a, r[..., 2])
+        return jnp.where(ms == 0, s1[..., None], 0)
+
+    return _special_or_both(onaxis, special, general, lambda c: c[..., None, None])
 
 
 @R._core
@@ -539,12 +571,17 @@ def _core_rec_cw1d_shift(lmax, n, k, eta, kpar, a, r):
         w = _redintkambe(lmax, _branch(_val(beta, eta)), ky * eta, odd=False)
         return _poly_terms(coef, w * macc[..., None, :], ky, beta, lmax)
 
-    s = _sum(1, n, b, k, kpar, r[..., 0], terms)  # (..., |l|, sign)
     ls = np.arange(-lmax, lmax + 1)
-    s = s[..., np.abs(ls), (ls < 0).astype(int)]
-    s = 2 * (-1j) ** ls * s / (np.sqrt(np.pi) * jnp.abs(a) * k)[..., None]
-    s1 = R._CORES["rec_cw1d"](lmax, n, k, eta, kpar, a, r[..., 0])
-    return jnp.where(online[..., None], s1, s)
+
+    def general():
+        s = _sum(1, n, b, k, kpar, r[..., 0], terms)  # (..., |l|, sign)
+        s = s[..., np.abs(ls), (ls < 0).astype(int)]
+        return 2 * (-1j) ** ls * s / (np.sqrt(np.pi) * jnp.abs(a) * k)[..., None]
+
+    def special():
+        return R._CORES["rec_cw1d"](lmax, n, k, eta, kpar, a, r[..., 0])
+
+    return _special_or_both(online, special, general, lambda c: c[..., None])
 
 
 # ------------------------------------------------------------------ public API

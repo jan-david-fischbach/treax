@@ -152,3 +152,36 @@ class TestOracle:
         # 1d spherical shift: treams' D4 series error (#104)
         rtol = 1e-10 if name == "sw1d_shift" else 1e-12
         assert_rel_max(fn(name)(LMAX, k, kpar, a, r), ref, rtol)
+
+
+class TestSpecialShifts:
+    """Shifted sums skip the general branch when all shifts are special (#150).
+
+    A batch with only in-plane (on-axis, on-line) shifts runs the special branch, a
+    mixed batch runs both; the entries agree with separate evaluations.
+    """
+
+    @pytest.mark.parametrize(
+        "name, a, kpar, special, general",
+        [
+            ("lsumsw2d_shift_table", np.array([[1.2, 0.0], [0.3, 1.1]]), [0.1, -0.2],
+             [0.3, -0.2, 0.0], [0.3, -0.2, 0.25]),
+            ("lsumsw1d_shift_table", 1.3, 0.2, [0.0, 0.0, 0.4], [0.2, -0.1, 0.4]),
+            ("lsumcw1d_shift_table", 1.3, 0.2, [0.4, 0.0], [0.4, 0.3]),
+        ],
+    )  # fmt: skip
+    def test_mixed_equals_separate(self, name, a, kpar, special, general):
+        fn = getattr(lattice, name)
+        k = np.array([2.1, 3.4 + 0.01j])[:, None]
+        kp = np.broadcast_to(np.asarray(kpar, float), (2, 1, *np.shape(kpar)))
+        rs = np.array([special, general])
+
+        def f(r):
+            return fn(3, k, kp, a, r, nshells=(4, 4))
+
+        mixed = jax.jit(f)(rs)
+        for i, r in enumerate(rs):
+            alone = jax.jit(f)(r[None])
+            np.testing.assert_allclose(mixed[:, i], alone[:, 0], rtol=1e-13, atol=1e-15)
+        vm = jax.vmap(f, in_axes=1, out_axes=1)(rs[None, :, None])[:, :, 0]
+        np.testing.assert_allclose(vm, mixed, rtol=1e-13, atol=1e-15)

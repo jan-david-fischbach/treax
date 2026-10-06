@@ -60,6 +60,42 @@ affected downstream issues. Put prototype code in `benchmarks/spikes/`.
 - Any deviation from treams goes in `docs/treams_discrepancies.md`, with a test.
 - CI is green.
 
+## Where things live (ownership table)
+
+Files in one row change together. The focused check is what to run while iterating
+(always with `timeout`, see "Commands"); CI runs everything.
+
+| Area | Source (`src/treax/`) | Tests | Benchmarks | Focused check |
+|---|---|---|---|---|
+| Bessel, Hankel | `special/_bessel_sph.py`, `_bessel_cyl.py`, `_recurrence.py` | `test_special_bessel_{sph,cyl}.py`, `test_special_gradients.py` | `bench_special_bessel_{sph,cyl}.py` | `uv run pytest tests/unit/test_special_bessel_sph.py` |
+| Legendre, harmonics, Wigner | `special/_legendre.py`, `_wigner3j.py`, `_wignerd.py` | `test_special_legendre.py`, `test_special_wigner*.py` | `bench_special_legendre.py`, `bench_special_wignerd.py` | `uv run pytest tests/unit/test_special_legendre.py` |
+| Vector waves | `special/_waves.py`, `_coord.py` | `test_special_waves.py`, `test_special_coord.py` | `bench_special_waves.py`, `bench_waves.py` | `uv run pytest tests/unit/test_special_waves.py` |
+| Translation coefficients | `special/_translation.py`, `sw.py`, `cw.py`, `pw.py` | `test_special_translation.py`, `test_sw.py`, `test_cw.py`, `test_pw.py` | `bench_special_translation.py`, `bench_e5.py` | `uv run pytest tests/unit/test_sw.py` |
+| Other special functions | `special/_erf.py`, `_expint.py`, `_integrals.py`, `_misc.py` | `test_special_{erf,expint,integrals,intkambe,misc}.py` | `bench_special*.py` | `uv run pytest tests/unit/test_special_integrals.py` |
+| Lattice sums | `lattice/` | `test_lattice_*.py`, `tests/integration/test_compare_direct_sum.py` | `bench_lattice_*.py` | `uv run pytest tests/unit/test_lattice_lsum.py` |
+| Mie, Fresnel | `coeffs.py` | `test_coeffs_*.py` | `bench_e5.py` | `uv run pytest tests/unit/test_coeffs_mie.py` |
+| Bases, PhysicsArray, operators, fields | `core/_bases.py`, `_physicsarray.py`, `_operators.py`, `_fields.py` | `test_core_{bases,physicsarray,operators,fields}.py` | | `uv run pytest tests/unit/test_core_fields.py` |
+| T-matrices, S-matrices, lattices, materials | `core/_tmatrix.py`, `_smatrix.py`, `_lattice.py`, `_material.py` | `test_core_{tmatrix,tmatrixc,smatrix,lattice,material}.py`, `tests/examples/` | `examples_timing.py`, `compare_treams_rs.py` | `uv run pytest tests/unit/test_core_tmatrix.py` |
+| Test helpers | `testing/` | `test_testing.py`, `test_tolerances.py`, `test_suite_rules.py` | | `uv run pytest tests/unit/test_suite_rules.py` |
+| Benchmark harness | | `test_bench_harness.py` | `run.py`, `compare_treams_rs.py` | `uv run pytest tests/unit/test_bench_harness.py` |
+
+## Rules that are easy to break
+
+- **Never loosen a tolerance or weaken a check to make a test pass.** Find out which
+  side is wrong (treax, treams, the reference or the test) and state the reason for
+  every tolerance that is not a `treax.testing` constant.
+- **Agreement before speed.** A performance change keeps the oracle and golden tests
+  green, and a benchmark that compares two implementations checks that their results
+  agree before it reports a time (`benchmarks/compare_treams_rs.py` does).
+- **Keep every measurement.** Slower cases and failed runs stay in the report with a
+  note; do not rerun a case until it looks better. Benchmark on an idle machine with
+  the same CPU set for both sides (`taskset`); see "Comparing implementations" in
+  `docs/benchmarks/README.md`.
+- **Watch the compile time.** XLA compiles every copy of a kernel separately: a Python
+  loop over particles inside `jit` multiplies the compile time (batch them, e.g.
+  `TMatrix.spheres`), and `lax.cond` compiles both branches. Report the first-call
+  time next to the warm time when a change touches a kernel.
+
 ## Commands
 
 ```bash

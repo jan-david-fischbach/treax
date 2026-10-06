@@ -34,7 +34,7 @@ from treax.core._bases import (
 )
 from treax.core._material import Material
 from treax.core._operators import Expand, expand, expandlattice
-from treax.core._physicsarray import PhysicsArray
+from treax.core._physicsarray import PhysicsArray, _merge_axes, _transparent
 from treax.core._util import HashableArray, as_inexact, is_concrete
 
 __all__ = [
@@ -61,6 +61,48 @@ def _material_chiral(material) -> bool:
         return True
 
 
+#: smallest number of modes for the block path (dense is faster below, measured on CPU)
+_BLOCK_MIN_MODES = 512
+
+
+def _blockdiag_matmul(t, c, pidx):
+    """``t @ c`` exploiting a block-diagonal ``t`` (one block per origin ``pidx``).
+
+    The T-matrix of an unsolved cluster is block diagonal (``TMatrix.cluster``), so
+    ``T C`` needs ``N^2 n`` instead of ``N^3`` operations (treams-rs keeps the blocks
+    as well, ``cluster/interaction.rs``). Whether ``t`` is block diagonal is checked
+    on the values (an ``N^2`` pass): otherwise, or for blocks of unequal size, the
+    dense product is computed.
+    """
+    pidx = np.asarray(pidx)
+    npos = int(pidx.max(initial=0)) + 1
+    counts = np.bincount(pidx, minlength=npos)
+    # small systems: the dense product is cheaper than the check and the gathers
+    if npos < 2 or len(pidx) < _BLOCK_MIN_MODES or np.any(counts != counts[0]):
+        return t @ c
+    idx = np.stack([np.flatnonzero(pidx == p) for p in range(npos)])  # (P, n)
+    rows, cols = idx[:, :, None], idx[:, None, :]
+    blocks = t[..., rows, cols]  # (K, P, n, n)
+    off = t.at[..., rows, cols].set(0)
+
+    def blocked():
+        out = jnp.einsum("...pij,...pjn->...pin", blocks, c[..., idx, :])
+        shape = jnp.broadcast_shapes(t.shape[:-2], c.shape[:-2]) + c.shape[-2:]
+        dtype = jnp.result_type(t, c)
+        return jnp.zeros(shape, dtype).at[..., idx, :].set(out.astype(dtype))
+
+    return jax.lax.cond(jnp.all(off == 0), blocked, lambda: t @ c)
+
+
+def _one_minus_tc(t, c):
+    """``1 - T C`` with the annotations of ``t @ c`` (``PhysicsArray.__matmul__``)."""
+    _merge_axes(t._axes(-1), c._axes(0))
+    axes = _transparent([t._axes(0), c._axes(1)], t, c)
+    data = _blockdiag_matmul(t.data, c.data, t.basis.pidx)
+    eye = jnp.eye(len(t.basis), dtype=data.dtype)
+    return t._with(eye - data, axes, t.k0 if t.k0 is not None else c.k0)
+
+
 class _Interaction:
     """``T.interaction``: ``1 - T C`` with the coupling ``C`` between the origins."""
 
@@ -74,9 +116,7 @@ class _Interaction:
             t.basis, ("regular", "singular"), k0=t.k0, material=t.material,
             poltype=t.poltype,
         )  # fmt: skip
-        tc = t @ c
-        eye = jnp.eye(len(t.basis), dtype=tc.data.dtype)
-        return tc._with(eye - tc.data, [tc._axes(0), tc._axes(1)])
+        return _one_minus_tc(t, c)
 
     def solve(self) -> TMatrix:
         """The T-matrix of the coupled system ``(1 - T C)^{-1} T`` (batched solve)."""
@@ -97,9 +137,7 @@ class _LatticeInteraction:
         )  # fmt: skip
 
     def _matrix(self, c):
-        tc = self._t @ c
-        eye = jnp.eye(len(self._t.basis), dtype=tc.data.dtype)
-        return tc._with(eye - tc.data, [tc._axes(0), tc._axes(1)])
+        return _one_minus_tc(self._t, c)
 
     def __call__(self, lattice, kpar, *, eta=0, nshells=None) -> PhysicsArray:
         """The matrix ``1 - T C_lattice`` (_tmatrix.py:37).
@@ -361,6 +399,48 @@ class TMatrix(_TMatrixBase):
         data = res.changepoltype(poltype).data
         data = jnp.where(jnp.eye(len(basis), dtype=bool), data, 0)
         return cls(data, k0, basis, material=materials[-1], poltype=poltype)
+
+    @classmethod
+    def spheres(cls, lmax, k0, radii, materials, poltype=None) -> list[TMatrix]:
+        """T-matrices of several spheres of the same materials, in one batch.
+
+        Equals ``[TMatrix.sphere(lmax, k0, r, materials, poltype) for r in radii]``,
+        but the Mie coefficients of all spheres are computed by one call with the
+        spheres stacked on the ``K`` axis. Inside ``jit`` this compiles the Mie
+        recurrences once instead of once per sphere, which dominates the compile
+        time of large clusters (docs/performance.md).
+
+        Args:
+            lmax: Maximal degree (static).
+            k0: Vacuum wave number, scalar or ``(K,)``.
+            radii: Radii ``(S,)`` of ``S`` homogeneous spheres, or ``(S, L)`` shell
+                radii from the inside out.
+            materials: ``L + 1`` materials from the inside out, shared by all
+                spheres; parameters may be ``(K,)``.
+            poltype: Polarization type of the results.
+
+        Returns:
+            A list of ``S`` T-matrices ``(K, N, N)``.
+        """
+        materials = [Material(m) for m in materials]
+        radii = jnp.asarray(radii, float)
+        radii = radii[:, None] if radii.ndim == 1 else radii  # (S, L)
+        if radii.ndim != 2:
+            raise ValueError("radii must have shape (S,) or (S, L)")
+        k0 = jnp.atleast_1d(jnp.asarray(k0, float))
+        ns, nk = radii.shape[0], k0.shape[0]
+        flat = [
+            Material(*(jnp.tile(jnp.broadcast_to(getattr(m, n), (nk,)), ns)
+                       for n in ("epsilon", "mu", "kappa")))
+            for m in materials
+        ]  # fmt: skip
+        r = jnp.repeat(radii, nk, axis=0).T  # (L, S K)
+        res = cls.sphere(lmax, jnp.tile(k0, ns), r, flat, poltype)
+        data = res.data.reshape((ns, nk, *res.data.shape[1:]))
+        return [
+            cls(d, k0, res.basis, material=materials[-1], poltype=res.poltype)
+            for d in data
+        ]
 
     @property
     def xs_ext_avg(self) -> jnp.ndarray:

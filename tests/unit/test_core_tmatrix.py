@@ -11,6 +11,7 @@ import pytest
 
 import treax
 from treax import TMatrix
+from treax.testing import RTOL_TIGHT
 
 
 def isclose(a, b, rel_tol=1e-09, abs_tol=0.0):
@@ -71,6 +72,79 @@ class TestSphere:
     def test_radii_materials(self):
         with pytest.raises(ValueError, match="radii"):
             TMatrix.sphere(2, 3, [1, 2], [4, 1])
+
+
+class TestSpheres:
+    @pytest.mark.parametrize(
+        "radii, mats, poltype",
+        [([0.3, 0.4, 0.5], [(4 + 0.1j, 1, 0.1), 1], None),
+         ([[0.2, 0.3], [0.1, 0.4]], [jnp.array([4, 5 + 1j]), (2, 1, 0.1), 1.5], None),
+         ([0.3, 0.4], [4, 1], "parity")],
+    )  # fmt: skip
+    def test_equals_sphere(self, radii, mats, poltype):
+        k0 = jnp.array([1.0, 1.4])
+        many = TMatrix.spheres(3, k0, radii, mats, poltype)
+        assert len(many) == len(radii)
+        for tm, r in zip(many, radii, strict=True):
+            ref = TMatrix.sphere(3, k0, r, mats, poltype)
+            assert tm.basis == ref.basis and tm.poltype == ref.poltype
+            assert tm.material == ref.material
+            np.testing.assert_array_equal(tm.data, ref.data)
+
+    def test_grad(self):
+        def f(radii):
+            tms = TMatrix.spheres(2, 1.1, radii, [4 + 0.1j, 1])
+            return sum(jnp.sum(jnp.abs(t.data) ** 2) for t in tms)
+
+        def g(radii):
+            tms = [TMatrix.sphere(2, 1.1, r, [4 + 0.1j, 1]) for r in radii]
+            return sum(jnp.sum(jnp.abs(t.data) ** 2) for t in tms)
+
+        x = jnp.array([0.3, 0.5])
+        np.testing.assert_allclose(jax.grad(f)(x), jax.grad(g)(x), rtol=1e-13)
+
+
+class TestInteractionBlocks:
+    """``1 - T C`` uses the block-diagonal T of a cluster (and falls back)."""
+
+    def _cluster(self):
+        k0 = jnp.array([1.0, 1.2])
+        tms = TMatrix.spheres(2, k0, [0.3, 0.35, 0.4], [4 + 0.1j, 1])
+        return TMatrix.cluster(tms, [[0, 0, 0], [1.2, 0, 0], [0, 1.1, 0.3]])
+
+    def _ref(self, tm):
+        c = treax.core._operators.expand(
+            tm.basis, ("regular", "singular"), k0=tm.k0, material=tm.material,
+            poltype=tm.poltype,
+        )  # fmt: skip
+        return np.eye(len(tm.basis)) - np.asarray(tm.data) @ np.asarray(c.data)
+
+    @pytest.fixture(autouse=True)
+    def _small_blocks(self, monkeypatch):
+        # exercise the block path on small systems (its size threshold is 512 modes)
+        monkeypatch.setattr(treax.core._tmatrix, "_BLOCK_MIN_MODES", 0)
+
+    def test_block_and_dense(self):
+        tm = self._cluster()
+        full = tm._like(tm.data + 0.01)  # not block diagonal: dense product
+        for t in (tm, full):
+            np.testing.assert_allclose(t.interaction().data, self._ref(t),
+                                       rtol=1e-13, atol=1e-15)  # fmt: skip
+            out = jax.jit(lambda t: t.interaction().data)(t)
+            np.testing.assert_allclose(out, self._ref(t), rtol=1e-13, atol=1e-15)
+        ref = np.linalg.solve(self._ref(tm), tm.data)
+        # against the matrix scale: entries ~1e-8 of the largest one carry the LU's
+        # rounding, which differs between numpy's and XLA's LAPACK calls
+        atol = RTOL_TIGHT * np.max(np.abs(ref))
+        out = tm.interaction.solve().data
+        np.testing.assert_allclose(out, ref, rtol=RTOL_TIGHT, atol=atol)
+
+    def test_unequal_blocks(self):
+        k0 = 1.0
+        tms = [TMatrix.sphere(1, k0, 0.3, [4, 1]), TMatrix.sphere(2, k0, 0.4, [4, 1])]
+        tm = TMatrix.cluster(tms, [[0, 0, 0], [1.2, 0, 0]])
+        np.testing.assert_allclose(tm.interaction().data, self._ref(tm), rtol=1e-13,
+                                   atol=1e-15)  # fmt: skip
 
 
 class TestProperties:

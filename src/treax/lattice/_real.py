@@ -222,7 +222,7 @@ def _nshells(nshells, dim, *args, order0):
 def _radial(x, eta, lmax, cyl):
     """``x^l I_{2l}(x)`` (spherical) or ``x^l I_{2l-1}(x)`` (cylindrical), l <= lmax."""
     nmin = -1 if cyl else 0
-    ik = intkambe_table(nmin, 2 * lmax + nmin, x, eta)[..., ::2]
+    ik = intkambe_table(nmin, 2 * lmax + nmin, x, eta, step=2)  # one parity
     return x[..., None] ** np.arange(lmax + 1) * ik
 
 

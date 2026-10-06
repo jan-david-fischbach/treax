@@ -178,6 +178,46 @@ class TestUse:
             _ = treax.EField([0, 0, 1]).inv
 
 
+class TestFusedApply:
+    """``coefficients.efield(r)`` contracts without the field matrix (spherical)."""
+
+    @pytest.mark.parametrize(
+        "poltype, mats", [("helicity", [(4 + 0.1j, 1, 0.1), (1.5, 1, 0.05)]),
+                          ("parity", [4 + 0.1j, 1.5])],
+    )  # fmt: skip
+    def test_equals_matrix(self, poltype, mats):
+        k0 = jnp.array([1.0, 1.3])
+        spheres = treax.TMatrix.spheres(3, k0, [0.6, 0.7], mats, poltype)
+        tm = treax.TMatrix.cluster(spheres, [[0, 0, 0], [2, 0.5, 0]])
+        inc = treax.plane_wave([0, 0.3, 1], 1, k0=k0, material=mats[-1],
+                               poltype=poltype)  # fmt: skip
+        r = np.random.default_rng(0).uniform(-4, 4, (4, 3, 3))
+        for coef in (tm.interaction.solve() @ inc.expand(tm.basis),
+                     inc.expand(tm.basis)):  # fmt: skip
+            for kind in ("efield", "hfield", "dfield", "bfield", "gfield", "ffield"):
+                pre = (1,) if kind in ("gfield", "ffield") else ()
+                fused = getattr(coef, kind)(*pre, r)
+                ref = getattr(coef, kind).eval(*pre, r) @ coef
+                assert fused.data.shape == ref.data.shape == (2, 4, 3, 3)
+                assert fused.bases == ref.bases and fused.modetypes == ref.modetypes
+                assert close(fused.data, ref.data), kind
+                op = getattr(treax.core._fields, kind[0].upper() + "Field")(*pre, r)
+                assert close((op @ coef).data, ref.data), kind
+
+    def test_jit_grad(self):
+        def f(radius, r):
+            tm = treax.TMatrix.sphere(2, 1.0, radius, [4, 1])
+            inc = treax.plane_wave([0, 0, 1], 1, k0=1.0, material=1)
+            sca = tm @ inc.expand(tm.basis)
+            return jnp.sum(jnp.abs(sca.efield(r).data) ** 2)
+
+        r = np.array([[1.0, 0.5, 0.3], [-1.2, 0.1, 2.0]])
+        assert np.isclose(jax.jit(f)(0.5, r), f(0.5, r), rtol=1e-13)
+        h = 1e-6
+        fd = (f(0.5 + h, r) - f(0.5 - h, r)) / (2 * h)
+        assert np.isclose(jax.grad(f)(0.5, r), fd, rtol=1e-6)
+
+
 @pytest.mark.oracle
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 class TestOracle:

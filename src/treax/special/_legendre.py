@@ -210,9 +210,21 @@ def sph_harm_table(lmax: int, phi: ArrayLike, theta: ArrayLike) -> jnp.ndarray:
     else:
         w = jnp.abs(s)
     p = _table(lmax, x, w, True)
-    m = jnp.arange(-lmax, lmax + 1)
-    phase = jnp.exp(1j * m * phi[..., None])  # (..., M)
-    return p * phase[..., None, :]
+    return p * azimuthal_phase(lmax, phi)[..., None, :]
+
+
+def azimuthal_phase(lmax: int, phi: jnp.ndarray) -> jnp.ndarray:
+    """``exp(i m phi)`` for ``m = -lmax..lmax`` (real ``phi``): ``(..., 2 lmax + 1)``.
+
+    One complex exponential per element; the orders are its integer powers (and
+    their conjugates for ``m < 0``). A table of ``exp(i m phi)`` costs ``2 lmax + 1``
+    exponentials, and XLA recomputes them in every fused consumer.
+    """
+    e1 = jnp.exp(1j * phi)
+    pos = [jnp.ones_like(e1)]
+    for _ in range(lmax):
+        pos.append(pos[-1] * e1)
+    return jnp.stack([jnp.conj(v) for v in pos[:0:-1]] + pos, -1)
 
 
 def pi_fun_table(lmax: int, x: ArrayLike, normalized: bool = False) -> jnp.ndarray:
@@ -234,13 +246,22 @@ def pi_fun_table(lmax: int, x: ArrayLike, normalized: bool = False) -> jnp.ndarr
     lmax = check_order(lmax, "lmax")
     x = _as_float(x)
     w = _w(x)
-    p = _table(lmax, x, w, bool(normalized))
+    return _pi_from(_table(lmax, x, w, bool(normalized)), x, w, bool(normalized))
+
+
+def _pi_from(p, x, w, normalized):
+    """``pi`` table from the ``P`` table ``p = _table(lmax, x, w, normalized)``."""
+    lmax = p.shape[-2] - 1
     m = np.arange(-lmax, lmax + 1)
     l = np.arange(lmax + 1)[:, None]  # noqa: E741
     pole = (jnp.abs(w) ** 2 < _POLE)[..., None, None]
     wb = w[..., None, None]
     val = safe_where(~pole, lambda v: m * p / v, wb, jnp.zeros((), p.dtype))
-    xl = x[..., None, None] ** jnp.asarray(l + 1)
+    # integer powers x^(l+1) by multiplication (an array exponent lowers to pow)
+    xl = [x]
+    for _ in range(lmax):
+        xl.append(xl[-1] * x)
+    xl = jnp.stack(xl, -1)[..., None]
     lim = jnp.where(m == 1, -xl * (l * (l + 1) * 0.5), jnp.where(m == -1, -xl * 0.5, 0))
     lim = jnp.where(l >= np.abs(m), lim, 0)
     if normalized:
@@ -268,7 +289,12 @@ def tau_fun_table(lmax: int, x: ArrayLike, normalized: bool = False) -> jnp.ndar
     """
     lmax = check_order(lmax, "lmax")
     x = _as_float(x)
-    p = _table(lmax, x, _w(x), bool(normalized))
+    return _tau_from(_table(lmax, x, _w(x), bool(normalized)), x, bool(normalized))
+
+
+def _tau_from(p, x, normalized):
+    """``tau`` table from the ``P`` table ``p = _table(lmax, x, w, normalized)``."""
+    lmax = p.shape[-2] - 1
     pad = jnp.zeros_like(p[..., :1])
     up = jnp.concatenate([p[..., 1:], pad], -1)  # P^{m+1}
     down = jnp.concatenate([pad, p[..., :-1]], -1)  # P^{m-1}

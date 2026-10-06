@@ -546,14 +546,24 @@ def _gamma_continued(g, orders, m):
 
 def _kambe_seeds(z, eta, x, m, nterms):
     """I_-3, I_-2, I_-1, I_0 for z != 0, eta != 0, Re z >= 0 (complex)."""
-    # I_-2, I_0: erfc closed form (_integrals.pyx:98-150)
+    i_m2, i_0 = _kambe_seeds_even(z, eta)
+    i_m3, i_m1 = _kambe_seeds_odd(z, eta, x, m, nterms)
+    return i_m3, i_m2, i_m1, i_0
+
+
+def _kambe_seeds_even(z, eta):
+    """I_-2, I_0: erfc closed form (_integrals.pyx:98-150)."""
     sq = np.sqrt(0.5)
     fp = erfc((z * eta - 1j / eta) * sq) * jnp.exp(-1j * z)
     fm = erfc((z * eta + 1j / eta) * sq) * jnp.exp(1j * z)
     sqpi = math.sqrt(math.pi)
     i_m2 = -0.5j * (fp - fm) * sqpi * sq
     i_0 = (fp + fm) * sqpi * 0.5 * sq / z
-    # I_-3, I_-1: sum_mu (z^2 / 4)^mu / mu! Gamma(-mu (- 1), x) (_integrals.pyx:55-95)
+    return i_m2, i_0
+
+
+def _kambe_seeds_odd(z, eta, x, m, nterms):
+    """I_-3, I_-1: sum_mu (z^2/4)^mu / mu! Gamma(-mu (- 1), x) (_integrals.pyx:55)."""
     orders = np.arange(-nterms, 1)
     g = _gamma_continued(_incgamma_table(-nterms, 0, False, x), orders, m)
     # x^(-a) Gamma(a, x): with (z^2 / 4)^mu the powers of z cancel
@@ -569,7 +579,7 @@ def _kambe_seeds(z, eta, x, m, nterms):
     c3 = jnp.exp(mu * lq - lfac - (mu + 1) * lx)  # order a = -mu - 1
     i_m1 = 0.5 * jnp.sum(c1 * gs[..., nterms - mu], axis=-1)
     i_m3 = q * jnp.sum(c3 * gs[..., nterms - 1 - mu], axis=-1)
-    return i_m3, i_m2, i_m1, i_0
+    return i_m3, i_m1
 
 
 def _scaled_gamma(g, orders, half, x, m):
@@ -594,7 +604,7 @@ def _scaled_gamma(g, orders, half, x, m):
     return jnp.where(small[..., None], rec, direct)
 
 
-def _kambe_series_neg(nmin, z, eta, x, m, nterms):
+def _kambe_series_neg(nmin, z, eta, x, m, nterms, parity=None):
     """I_n for n = nmin .. -4 by the incomplete-gamma series (orders on last axis).
 
     ``I_n = 1/2 sum_mu 2^a z^(-2a) / (mu! 2^mu) Gamma(a, x)``, ``a = (n + 1) / 2 - mu``
@@ -606,6 +616,8 @@ def _kambe_series_neg(nmin, z, eta, x, m, nterms):
     lz = _clog(z)[..., None, None]
     for half in (False, True):
         sel = (ns % 2 == 0) if half else (ns % 2 != 0)
+        if parity is not None:
+            sel &= ns % 2 == parity
         if not sel.any():
             out.append(None)
             continue
@@ -637,11 +649,18 @@ def _kambe_series_neg(nmin, z, eta, x, m, nterms):
         nn, v = item
         for i, n in enumerate(nn):
             vals[n - nmin] = v[..., i]
-    return jnp.stack(vals, axis=-1)
+    zero = jnp.zeros(jnp.shape(z), jnp.result_type(z))
+    return jnp.stack([zero if v is None else v for v in vals], axis=-1)
 
 
-def _kambe_core(nmin, nmax, z, eta, nterms):
-    """I_n for n = nmin .. nmax (last axis), complex z and eta broadcast together."""
+def _kambe_core(nmin, nmax, z, eta, nterms, step=1):
+    """I_n for n = nmin .. nmax (last axis), complex z and eta broadcast together.
+
+    ``step = 2`` returns only the orders ``nmin, nmin + 2, .. nmax``. The recursions
+    never mix even and odd orders, so then only the seeds of that parity are computed:
+    the closed form (``I_-2``, ``I_0``) or the incomplete-gamma series (``I_-3``,
+    ``I_-1``). The lattice sums use one parity only.
+    """
     z, eta = jnp.broadcast_arrays(z, eta)
     z = jnp.where(jnp.real(z) < 0, -z, z)  # I_n depends on z^2 (_integrals.pyx:99)
     zero_z = z == 0
@@ -655,20 +674,31 @@ def _kambe_core(nmin, nmax, z, eta, nterms):
     x = z2 * es * es / 2
     m = _kambe_branch(x, zs * es)
     lo, hi = min(nmin, -3), max(nmax, 0)
-    i_m3, i_m2, i_m1, i_0 = _kambe_seeds(zs, es, x, m, nterms)
+    parity = nmin % 2 if step == 2 else None
+    unused = jnp.zeros(z.shape, z.dtype)  # the other parity: carried, never returned
+    if parity in (None, 0):
+        i_m2, i_0 = _kambe_seeds_even(zs, es)
+    else:
+        i_m2 = i_0 = unused
+    if parity in (None, 1):
+        i_m3, i_m1 = _kambe_seeds_odd(zs, es, x, m, nterms)
+    else:
+        i_m3 = i_m1 = unused
 
     # z = 0 (_integrals.pyx:190-201): I_-3 = exp(1/(2 eta^2)) - 1, I_n = inf for
     # n >= -1, and I_-2 from the closed form (finite at z = 0)
     e0 = jnp.exp(0.5 / (es * es))
     inf = jnp.asarray(complex(np.inf, 0.0), z.dtype)
     sq = np.sqrt(0.5)
-    fp0 = erfc(-1j / es * sq)
-    fm0 = erfc(1j / es * sq)
-    i_m2_z0 = -0.5j * (fp0 - fm0) * math.sqrt(math.pi) * sq
-    i_m3 = jnp.where(zero_z, e0 - 1, i_m3)
-    i_m2 = jnp.where(zero_z, i_m2_z0, i_m2)
-    i_m1 = jnp.where(zero_z, inf, i_m1)
-    i_0 = jnp.where(zero_z, inf, i_0)
+    if parity in (None, 0):
+        fp0 = erfc(-1j / es * sq)
+        fm0 = erfc(1j / es * sq)
+        i_m2_z0 = -0.5j * (fp0 - fm0) * math.sqrt(math.pi) * sq
+        i_m2 = jnp.where(zero_z, i_m2_z0, i_m2)
+        i_0 = jnp.where(zero_z, inf, i_0)
+    if parity in (None, 1):
+        i_m3 = jnp.where(zero_z, e0 - 1, i_m3)
+        i_m1 = jnp.where(zero_z, inf, i_m1)
     z2 = jnp.where(zero_z, jnp.zeros_like(z2), z2)
     ew = jnp.where(zero_z, e0, ew)
     cols = {-3: i_m3, -2: i_m2, -1: i_m1, 0: i_0}
@@ -700,39 +730,40 @@ def _kambe_core(nmin, nmax, z, eta, nterms):
         _, downs = jax.lax.scan(
             down, init, jnp.arange(-4, lo - 1, -1, dtype=jnp.real(z).dtype)
         )
-        ser = _kambe_series_neg(lo, zs, es, x, m, _KAMBE_TERMS_NEG)
+        ser = _kambe_series_neg(lo, zs, es, x, m, _KAMBE_TERMS_NEG, parity)
         use_ser = (jnp.abs(eta) >= _KAMBE_ETA_SERIES) & ~zero_z
         for k in range(-4 - lo + 1):
             n = -4 - k
             cols[n] = jnp.where(use_ser, ser[..., n - lo], downs[k])
 
-    out = jnp.stack([cols[n] for n in range(nmin, nmax + 1)], axis=-1)
+    out = jnp.stack([cols[n] for n in range(nmin, nmax + 1, step)], axis=-1)
     return jnp.where(zero_eta[..., None], inf, out)
 
 
 #: one fused program per (orders, shapes): eager treams-style calls would otherwise
 #: dispatch the seeds, series and recursions primitive by primitive
-_kambe_core_jit = jax.jit(_kambe_core, static_argnums=(0, 1, 4))
+_kambe_core_jit = jax.jit(_kambe_core, static_argnums=(0, 1, 4, 5))
 
 
-@partial(jax.custom_jvp, nondiff_argnums=(0, 1, 4))
-def _kambe_table(nmin, nmax, z, eta, nterms):
-    return _kambe_core_jit(nmin, nmax, z, eta, nterms)
+@partial(jax.custom_jvp, nondiff_argnums=(0, 1, 4, 5))
+def _kambe_table(nmin, nmax, z, eta, nterms, step=1):
+    return _kambe_core_jit(nmin, nmax, z, eta, nterms, step)
 
 
 @_kambe_table.defjvp
-def _kambe_table_jvp(nmin, nmax, nterms, primals, tangents):
+def _kambe_table_jvp(nmin, nmax, nterms, step, primals, tangents):
     z, eta = primals
     dz, deta = tangents
-    full = _kambe_table(nmin, nmax + 2, z, eta, nterms)
-    out = full[..., :-2]
+    full = _kambe_table(nmin, nmax + 2, z, eta, nterms, step)
+    shift = 2 // step  # I_{n+2} is 2 // step columns further
+    out = full[..., :-shift]
     zb, eb = jnp.broadcast_arrays(z, eta)
     # dI_n/dz = -z I_{n+2} (also for Re z < 0: I_n is even in z); at z = 0 it is 0
     # (I_n is even), not 0 * inf where I_{n+2} = inf (n = -3, -2)
     zero = (zb == 0)[..., None]
-    dz_part = jnp.where(zero, 0.0, -zb[..., None] * full[..., 2:])
+    dz_part = jnp.where(zero, 0.0, -zb[..., None] * full[..., shift:])
     # dI_n/deta = -eta^n exp(-z^2 eta^2 / 2 + 1 / (2 eta^2))
-    ns = np.arange(nmin, nmax + 1)
+    ns = np.arange(nmin, nmax + 1, step)
     w = (1 / (eb * eb) - zb * zb * eb * eb) / 2
     deta_part = -jnp.exp(ns * _clog(eb)[..., None] + w[..., None])
     dzb = jnp.broadcast_to(dz, zb.shape)[..., None]
@@ -754,6 +785,8 @@ def intkambe_table(
     z: ArrayLike,
     eta: ArrayLike,
     nterms: int = _KAMBE_TERMS,
+    *,
+    step: int = 1,
 ) -> jnp.ndarray:
     r"""Kambe integrals ``I_n(z, eta)`` for all orders ``n = nmin .. nmax``.
 
@@ -804,10 +837,13 @@ def intkambe_table(
         z: Real or complex argument. Broadcasts with ``eta`` over all leading axes.
         eta: Real or complex lower integration limit.
         nterms: Terms of the series for ``I_-3``, ``I_-1`` (static).
+        step: 2 returns only ``nmin, nmin + 2, .., nmax`` (``nmax - nmin`` even) and
+            evaluates only the seeds of that parity (about half the work for even
+            orders, which skip the incomplete-gamma series).
 
     Returns:
-        Array of shape ``(*broadcast(z, eta).shape, nmax - nmin + 1)``; complex, or
-        real if both ``z`` and ``eta`` are real (like treams' real loop).
+        Array of shape ``(*broadcast(z, eta).shape, (nmax - nmin) // step + 1)``;
+        complex, or real if both ``z`` and ``eta`` are real (like treams' real loop).
 
     Raises:
         ValueError: If an order or ``nterms`` is not a static integer or
@@ -816,6 +852,8 @@ def intkambe_table(
     _check_order_range(nmin, nmax)
     nmin, nmax = int(nmin), int(nmax)
     nterms = _check_nterms(nterms)
+    if step not in (1, 2) or (step == 2 and (nmax - nmin) % 2):
+        raise ValueError(f"step must be 1, or 2 with nmax - nmin even, got {step}")
     z = jnp.asarray(z)
     eta = jnp.asarray(eta)
     real = not (
@@ -823,7 +861,7 @@ def intkambe_table(
         or jnp.issubdtype(eta.dtype, jnp.complexfloating)
     )
     ct = jnp.result_type(z.dtype, eta.dtype, complex)
-    out = _kambe_table(nmin, nmax, z.astype(ct), eta.astype(ct), nterms)
+    out = _kambe_table(nmin, nmax, z.astype(ct), eta.astype(ct), nterms, step)
     return jnp.real(out) if real else out
 
 

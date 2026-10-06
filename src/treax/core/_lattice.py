@@ -64,8 +64,11 @@ class Lattice(eqx.Module):
             raise ValueError(f"invalid alignment '{alignment}'")
         self.lattice = arr
         self.alignment = alignment
-        if is_concrete(arr) and np.asarray(self.volume) == 0:
-            raise ValueError("linearly dependent lattice vectors")
+        if is_concrete(arr):
+            # a concrete lattice inside jit: without this the volume would be staged
+            with jax.ensure_compile_time_eval():
+                if np.asarray(self.volume) == 0:
+                    raise ValueError("linearly dependent lattice vectors")
 
     @classmethod
     def square(cls, pitch, alignment=None) -> Lattice:

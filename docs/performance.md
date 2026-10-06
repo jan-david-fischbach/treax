@@ -62,6 +62,22 @@ jax 0.11.2. Kernel benchmarks: [e4.7](benchmarks/e4.7.md) (lattice sums),
    `PlaneWaveBasisByComp.diffr_orders(kpar, lattice, orders=...)` (or
    `CylindricalWaveBasis.diffr_orders(..., nkz=...)`).
 
+8. **Build clusters with `TMatrix.spheres`.** A Python loop of `TMatrix.sphere` calls
+   inside `jit` compiles the Mie recurrences once per sphere (about 0.2 s each);
+   `TMatrix.spheres(lmax, k0, radii, materials)` computes all spheres of the same
+   materials in one batch and compiles once:
+
+   ```python
+   spheres = treax.TMatrix.spheres(3, k0, radii, [treax.Material(12.25), 1])
+   tm = treax.TMatrix.cluster(spheres, positions).interaction.solve()
+   ```
+
+9. **Field maps from coefficients.** `coefficients.efield(grid)` (spherical waves)
+   never forms the field matrix; `efield.eval(grid)` does, so use it only when the
+   matrix itself is needed (for example for several coefficient vectors).
+
+A comparison with treams-rs (Rust, CPU) is in [treams-rs](benchmarks/treams-rs.md).
+
 ## Memory model
 
 Complex128 = 16 bytes. For `K` wave numbers and `N` modes:

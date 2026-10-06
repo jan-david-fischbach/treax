@@ -910,7 +910,10 @@ class Operator:
     def __matmul__(self, other):
         if isinstance(other, Operator):
             raise NotImplementedError
-        return self(**self.get_kwargs(other, max(-2, -_ndim(other)))) @ other
+        kwargs = self.get_kwargs(other, max(-2, -_ndim(other)))
+        if _fusable(self, other, kwargs):
+            return self._apply_vector(other, **kwargs)
+        return self(**kwargs) @ other
 
     def __rmatmul__(self, other):
         return other @ self(**self.get_kwargs(other))
@@ -936,6 +939,17 @@ class Operator:
 
 def _ndim(obj):
     return obj.ndim if isinstance(obj, PhysicsArray) else np.ndim(obj)
+
+
+def _fusable(op, obj, kwargs):
+    """Whether ``op @ obj`` can skip the matrix (``op._apply_vector``, field maps)."""
+    return (
+        hasattr(op, "_apply_vector")
+        and not op.isinv
+        and isinstance(obj, PhysicsArray)
+        and obj.ndim == 1  # data (K, N): one coefficient vector per wave number
+        and not isinstance(kwargs.get("basis"), tuple)
+    )
 
 
 class _Bound:
@@ -967,7 +981,12 @@ class _Bound:
 
     def apply_left(self, *args, **kwargs):
         """``op @ obj``."""
-        return self.eval(*args, **kwargs) @ self._obj
+        op = self.OP(*args)
+        dim = max(-2, -_ndim(self._obj))
+        kw = _merge_kwargs(dict(kwargs), op.get_kwargs(self._obj, dim))
+        if _fusable(op, self._obj, kw):
+            return op._apply_vector(self._obj, **kw)
+        return op(**kw) @ self._obj
 
     def apply_right(self, *args, **kwargs):
         """``obj @ op.inv``."""
