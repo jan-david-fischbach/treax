@@ -118,6 +118,11 @@ class TestInteractionBlocks:
         )  # fmt: skip
         return np.eye(len(tm.basis)) - np.asarray(tm.data) @ np.asarray(c.data)
 
+    @pytest.fixture(autouse=True)
+    def _small_blocks(self, monkeypatch):
+        # exercise the block path on small systems (its size threshold is 512 modes)
+        monkeypatch.setattr(treax.core._tmatrix, "_BLOCK_MIN_MODES", 0)
+
     def test_block_and_dense(self):
         tm = self._cluster()
         full = tm._like(tm.data + 0.01)  # not block diagonal: dense product
