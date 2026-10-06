@@ -86,6 +86,31 @@ skipped; the sweep continues. `--grid` values accept `1e4` (parsed as int); axes
 new/old above `--threshold` as regressions (below `1/threshold` as improvements); with
 `--fail-on-regression` it exits with status 1.
 
+## Comparing implementations (`benchmarks/compare_treams_rs.py`)
+
+`compare_treams_rs.py` times treax against [treams-rs](https://github.com/yaugenst/treams-rs),
+the Rust port of treams, on kernels and complete workflows (sphere spectra, clusters,
+field maps, periodic arrays, gradients). treams-rs is not a dependency; add it for the
+run:
+
+```bash
+uv run --with treams-rs python benchmarks/compare_treams_rs.py --cpus 0-7 \
+    --out benchmarks/results/treams_rs.json --md table.md [--filter cluster]
+```
+
+The rules, adopted from the treams-rs benchmark methodology, hold for every
+comparison between two implementations:
+
+- **Agreement first.** Both sides compute the same quantity from identical inputs,
+  and the report shows their relative difference next to the times.
+- **Isolated processes.** Each (case, library) runs in a fresh process, so the idle
+  thread pool or memory of one library never affects the other.
+- **Matched threads.** Both run on the same CPU set (`taskset -c`, also sets
+  `TREAMS_RS_NUM_THREADS`); XLA uses the CPUs of the affinity mask.
+- **Compile time is reported.** treax runs as one `jax.jit` program: "first" is the
+  first call (trace, compile, run), "warm" the median of the later calls.
+- **Every result counts.** Slower cases stay in the report.
+
 ## Bootstrap baseline (2026-09-26)
 
 CPU (local workstation), JAX 0.10.1, treams 0.4.7:

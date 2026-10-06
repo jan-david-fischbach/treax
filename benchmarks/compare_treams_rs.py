@@ -1,0 +1,554 @@
+"""Head-to-head benchmark of treax against treams-rs (the Rust port of treams).
+
+Run with treams-rs installed next to treax (it is not a treax dependency)::
+
+    uv run --with treams-rs python benchmarks/compare_treams_rs.py --cpus 0-7 \
+        --out benchmarks/results/treams_rs.json [--filter cluster] [--md table.md]
+
+Every (case, library) pair runs in a fresh process pinned to the same CPU set
+(``taskset``), so the idle thread pool of one library never competes with the other,
+and both get the same thread budget (``TREAMS_RS_NUM_THREADS`` for treams-rs; XLA uses
+the CPUs of the affinity mask). treax is timed as a ``jax.jit`` program: ``compile_s``
+is the first call (trace, compile, run), ``treax`` the median warm call. treams-rs is
+timed eagerly (it has no compilation step); ``first_s`` is its first call. Inputs are
+identical; each child saves its result, and the parent reports the relative
+difference between the two libraries before reporting any time.
+
+treams-rs takes a scalar ``k0`` everywhere, so spectra loop over the wave numbers in
+Python. That is how treams-rs is used; treax evaluates the ``K`` axis in one batch.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+# --------------------------------------------------------------------------- cases
+#
+# A case is ``name -> (params, treax_builder, treams_rs_builder)``. A builder returns a
+# zero-argument callable whose result is a dict of NumPy arrays (compared between the
+# libraries). The treax builder returns ``(fn, args)`` with ``fn`` jitted.
+
+EPS_SI = 12.25 + 0.05j
+
+
+def _cluster_geometry(n):
+    """``n`` spheres on a jittered cubic grid (pitch 250 nm), radii 60-90 nm."""
+    side = int(np.ceil(n ** (1 / 3)))
+    idx = np.stack(np.unravel_index(np.arange(n), (side,) * 3), -1).astype(float)
+    pos = 250.0 * idx + 10.0 * np.sin(np.arange(3 * n)).reshape(n, 3)
+    pos -= pos.mean(0)
+    radii = 60.0 + 30.0 * (0.5 + 0.5 * np.cos(np.arange(n)))
+    return pos, radii
+
+
+def _tx_spheres(treax, lmax, k0s, radii, mats):
+    """Sphere T-matrices: batched where treax has ``TMatrix.spheres`` (one compile)."""
+    if hasattr(treax.TMatrix, "spheres"):
+        return treax.TMatrix.spheres(lmax, k0s, radii, mats)
+    return [treax.TMatrix.sphere(lmax, k0s, r, mats) for r in radii]
+
+
+def _k0s(nk, lo=600.0, hi=700.0):
+    return 2 * np.pi / np.linspace(lo, hi, nk)
+
+
+# ---- special.spherical_jn: orders 0..L for complex arguments ---------------------
+
+
+def spherical_jn_inputs(n, lmax):
+    rng = np.random.default_rng(0)
+    z = rng.uniform(0.1, 30, n) + 1j * rng.uniform(-1, 1, n)
+    return np.arange(lmax + 1)[:, None], z[None, :]
+
+
+def tx_spherical_jn(n, lmax):
+    import jax
+
+    import treax
+
+    ls, z = spherical_jn_inputs(n, lmax)
+    fn = jax.jit(lambda z: treax.special.spherical_jn(ls, z))
+    return (lambda z: {"jn": fn(z)}), (z,)
+
+
+def rs_spherical_jn(n, lmax):
+    import treams_rs as tr
+
+    ls, z = spherical_jn_inputs(n, lmax)
+    return lambda: {"jn": tr.special.spherical_jn(ls, z)}
+
+
+# ---- sw.translate: full (K, N, N) translation matrix -----------------------------
+
+
+def _sw_modes(lmax):
+    out = [(l, m, p) for l in range(1, lmax + 1) for m in range(-l, l + 1)  # noqa: E741
+           for p in (1, 0)]  # fmt: skip
+    return tuple(np.array(c) for c in zip(*out, strict=True))
+
+
+def translate_inputs(k, lmax):
+    return _sw_modes(lmax), np.linspace(0.5, 5, k) + 0.01j, np.array([0.3, -0.4, 0.8])
+
+
+def tx_translate(k, lmax):
+    import jax
+
+    from treax import sw
+
+    modes, ks, r = translate_inputs(k, lmax)
+    fn = jax.jit(lambda ks, r: sw.translate_matrix(modes, modes, ks, r))
+    return (lambda ks, r: {"tl": fn(ks, r)}), (ks, r)
+
+
+def rs_translate(k, lmax):
+    import treams_rs as tr
+
+    (l, m, p), ks, r = translate_inputs(k, lmax)  # noqa: E741
+    rr = np.linalg.norm(r)
+    th, ph = np.arccos(r[2] / rr), np.arctan2(r[1], r[0])
+    o = (l[:, None], m[:, None], p[:, None])
+    kr = (ks * rr)[:, None, None]
+    return lambda: {"tl": tr.sw.translate(*o, l, m, p, kr, th, ph)}
+
+
+# ---- sphere spectrum: T-matrix and orientation-averaged cross sections -----------
+
+
+def tx_sphere(k, lmax):
+    import jax
+    import jax.numpy as jnp
+
+    import treax
+
+    mats = [treax.Material(EPS_SI), treax.Material()]
+
+    @jax.jit
+    def fn(k0s):
+        tm = treax.TMatrix.sphere(lmax, k0s, 100.0, mats)
+        return {"xs": jnp.stack([tm.xs_sca_avg, tm.xs_ext_avg], -1)}
+
+    return fn, (jnp.asarray(_k0s(k)),)
+
+
+def rs_sphere(k, lmax):
+    import treams_rs as tr
+
+    def fn():
+        out = []
+        for k0 in _k0s(k):
+            xs = tr.sphere_tmatrix(k0=k0, lmax=lmax, radius=100.0, material=EPS_SI)
+            avg = xs.average_cross_sections
+            out.append([avg.scattering, avg.extinction])
+        return {"xs": np.array(out)}
+
+    return fn
+
+
+# ---- cluster: N spheres, interaction solve, plane-wave cross sections ------------
+
+
+def tx_cluster(n, lmax, k):
+    import jax
+    import jax.numpy as jnp
+
+    import treax
+
+    pos, radii = _cluster_geometry(n)
+    mats = [treax.Material(EPS_SI), treax.Material()]
+
+    @jax.jit
+    def fn(k0s, pos, radii):
+        spheres = _tx_spheres(treax, lmax, k0s, radii, mats)
+        tm = treax.TMatrix.cluster(spheres, pos).interaction.solve()
+        inc = treax.plane_wave([0.0, 0.0, 1.0], 1, k0=k0s, material=1)
+        return {"xs": jnp.stack(tm.xs(inc.expand(tm.basis)), -1)}
+
+    return fn, (jnp.asarray(_k0s(k)), jnp.asarray(pos), jnp.asarray(radii))
+
+
+def rs_cluster(n, lmax, k):
+    import treams_rs as tr
+
+    pos, radii = _cluster_geometry(n)
+
+    def fn():
+        out = []
+        for k0 in _k0s(k):
+            spheres = [tr.sphere_tmatrix(k0=k0, lmax=lmax, radius=r, material=EPS_SI)
+                       for r in radii]  # fmt: skip
+            tm = tr.Cluster(spheres, positions=pos).solve()
+            inc = tr.plane_wave(direction=[0, 0, 1], pol=1, k0=k0)
+            xs = tm.cross_sections(inc)
+            out.append([xs.scattering, xs.extinction])
+        return {"xs": np.array(out)}
+
+    return fn
+
+
+# ---- field map: 4-sphere cluster (treams' cluster example), scattered E on a grid --
+
+FIELD_RADII = np.array([110.0, 90.0, 80.0, 75.0])
+FIELD_POS = (220 / np.sqrt(24)) * np.array(
+    [[np.sqrt(8), 0, -1], [-np.sqrt(2), np.sqrt(6), -1], [-np.sqrt(2), -np.sqrt(6), -1],
+     [0, 0, 3]]
+)  # fmt: skip
+
+
+def _field_grid(npts):
+    x = np.linspace(-300, 300, npts)
+    xx, zz = np.meshgrid(x, x, indexing="ij")
+    grid = np.stack([xx, np.zeros_like(xx), zz], -1).reshape(-1, 3)
+    d = np.linalg.norm(grid[:, None, :] - FIELD_POS[None], axis=-1)
+    return grid[np.all(d > FIELD_RADII + 1.0, axis=1)]  # outside every sphere
+
+
+def tx_field(npts, lmax):
+    import jax
+    import jax.numpy as jnp
+
+    import treax
+
+    grid = _field_grid(npts)
+    mats = [treax.Material(16 + 0.5j), treax.Material()]
+    k0 = 2 * np.pi / 1000
+
+    @jax.jit
+    def fn(k0, grid):
+        spheres = _tx_spheres(treax, lmax, k0, FIELD_RADII, mats)
+        tm = treax.TMatrix.cluster(spheres, FIELD_POS).interaction.solve()
+        inc = treax.plane_wave(jnp.stack([k0, 0.0, 0.0]), 1, k0=k0, material=1)
+        sca = tm @ inc.expand(tm.basis)
+        return {"e": sca.efield(grid).data[0]}
+
+    return fn, (jnp.asarray(k0), jnp.asarray(grid))
+
+
+def rs_field(npts, lmax):
+    import treams_rs as tr
+
+    grid = _field_grid(npts)
+    k0 = 2 * np.pi / 1000
+
+    def fn():
+        spheres = [tr.sphere_tmatrix(k0=k0, lmax=lmax, radius=r, material=16 + 0.5j)
+                   for r in FIELD_RADII]  # fmt: skip
+        tm = tr.Cluster(spheres, positions=FIELD_POS).solve()
+        inc = tr.plane_wave(direction=[1, 0, 0], pol=1, k0=k0)
+        return {"e": tm.scatter(inc).efield(grid)}
+
+    return fn
+
+
+# ---- periodic array on a slab (treams' array_spheres example) --------------------
+
+ARRAY_MAT = (4, 1, 0.05)
+
+
+def _array_k0s(k):
+    return 2 * np.pi * np.linspace(1 / 600, 1 / 350, k, endpoint=False)
+
+
+def tx_array(k, lmax):
+    import jax
+    import jax.numpy as jnp
+
+    import treax
+
+    k0s = _array_k0s(k)
+    lattice = treax.Lattice.square(500)
+    kpar = np.stack([np.zeros(k), 0.3 * k0s], -1)
+    pwb = treax.PlaneWaveBasisByComp.diffr_orders(kpar, lattice, 0.02)
+    mats = [treax.Material(*ARRAY_MAT), treax.Material()]
+
+    def model(k0s, kpar, nshells=None):
+        spheres = treax.TMatrix.sphere(lmax, k0s, 100.0, mats)
+        spheres = spheres.latticeinteraction.solve(lattice, kpar, nshells=nshells)
+        slab = treax.SMatrices.slab(10.0, pwb, k0s, [1, 3, 1])
+        dist = treax.SMatrices.propagation([0, 0, 100.0], pwb, k0s, 1)
+        array = treax.SMatrices.from_array(spheres, pwb)
+        total = treax.SMatrices.stack([slab, dist, array])
+        plw = treax.plane_wave(kpar, [1, 0, 0], k0=k0s, basis=pwb, material=1)
+        return {"tr": jnp.stack(total.tr(plw), -1)}
+
+    nshells = treax.lattice.estimate_nshells(model, k0s, kpar)
+    fn = jax.jit(lambda k0s, kpar: model(k0s, kpar, nshells))
+    return fn, (jnp.asarray(k0s), jnp.asarray(kpar))
+
+
+def rs_array(k, lmax):
+    import treams_rs as tr
+
+    lattice = tr.Lattice.square(500)
+
+    def fn():
+        out = []
+        for k0 in _array_k0s(k):
+            kpar = [0, 0.3 * k0]
+            sphere = tr.sphere_tmatrix(k0=k0, lmax=lmax, radius=100.0,
+                                       material=tr.Material(*ARRAY_MAT))  # fmt: skip
+            spheres = tr.solve_periodic(sphere, lattice=lattice, kpar=kpar)
+            ports = tr.PlaneWavePorts.diffr_orders(kpar, lattice, 0.02)
+            slab = tr.slab(k0=k0, basis=ports, thickness=10.0, material=3)
+            gap = tr.propagation(k0=k0, basis=ports, distance=100.0)
+            total = tr.stack([slab, gap, spheres.to_smatrix(ports)])
+            kz = np.sqrt(k0**2 - kpar[1] ** 2)
+            inc = tr.plane_wave(direction=[0, kpar[1], kz], pol=[1, 0, 0], k0=k0)
+            p = total.power(inc)
+            out.append([p.transmission, p.reflection])
+        return {"tr": np.array(out)}
+
+    return fn
+
+
+# ---- gradient: band-averaged extinction of a cluster w.r.t. radii and positions ---
+
+
+def tx_grad(n, lmax, k):
+    import jax
+    import jax.numpy as jnp
+
+    import treax
+
+    pos, radii = _cluster_geometry(n)
+    mats = [treax.Material(EPS_SI), treax.Material()]
+
+    def objective(radii, pos, k0s):
+        spheres = _tx_spheres(treax, lmax, k0s, radii, mats)
+        tm = treax.TMatrix.cluster(spheres, pos).interaction.solve()
+        inc = treax.plane_wave([0.0, 0.0, 1.0], 1, k0=k0s, material=1)
+        return jnp.mean(tm.xs(inc.expand(tm.basis))[1])
+
+    vg = jax.jit(jax.value_and_grad(objective, argnums=(0, 1)))
+
+    def fn(radii, pos, k0s):
+        v, (gr, gp) = vg(radii, pos, k0s)
+        return {"value": v, "grad_r": gr, "grad_pos": gp}
+
+    return fn, (jnp.asarray(radii), jnp.asarray(pos), jnp.asarray(_k0s(k)))
+
+
+def rs_grad(n, lmax, k):
+    import jax
+    import jax.numpy as jnp
+    import treams_rs as tr
+
+    jax.config.update("jax_enable_x64", True)
+    pos, radii = _cluster_geometry(n)
+    k0s = _k0s(k)
+
+    def objective(radii, pos):
+        ext = 0.0
+        for k0 in k0s:
+            spheres = [
+                tr.sphere_tmatrix(k0=k0, lmax=lmax, radius=r, material=EPS_SI)
+                for r in radii
+            ]
+            tm = tr.Cluster(spheres, positions=pos).solve()
+            inc = tr.plane_wave(direction=[0, 0, 1], pol=1, k0=k0)
+            ext = ext + tm.cross_sections(inc).extinction
+        return ext / len(k0s)
+
+    vg = jax.value_and_grad(objective, argnums=(0, 1))
+
+    def fn():
+        v, (gr, gp) = vg(jnp.asarray(radii), jnp.asarray(pos))
+        return {"value": np.asarray(v), "grad_r": np.asarray(gr),
+                "grad_pos": np.asarray(gp)}  # fmt: skip
+
+    return fn
+
+
+CASES = {
+    "special.spherical_jn": (
+        [dict(n=10_000, lmax=10), dict(n=1_000_000, lmax=10)],
+        tx_spherical_jn, rs_spherical_jn),
+    "sw.translate_matrix": (
+        [dict(k=1, lmax=4), dict(k=1, lmax=10), dict(k=64, lmax=10)],
+        tx_translate, rs_translate),
+    "sphere.spectrum": (
+        [dict(k=1, lmax=10), dict(k=100, lmax=10)], tx_sphere, rs_sphere),
+    "cluster.xs": (
+        [dict(n=8, lmax=3, k=1), dict(n=64, lmax=3, k=1), dict(n=8, lmax=3, k=32),
+         dict(n=64, lmax=3, k=16), dict(n=216, lmax=3, k=1)],
+        tx_cluster, rs_cluster),
+    "cluster.field": ([dict(npts=101, lmax=3)], tx_field, rs_field),
+    "array.spectrum": (
+        [dict(k=1, lmax=3), dict(k=20, lmax=3)], tx_array, rs_array),
+    "cluster.grad": (
+        [dict(n=8, lmax=2, k=1), dict(n=8, lmax=2, k=16)], tx_grad, rs_grad),
+}  # fmt: skip
+
+
+# --------------------------------------------------------------------------- child
+
+
+def _median_time(fn, min_time, repeat):
+    times = []
+    t_start = time.perf_counter()
+    while len(times) < repeat or time.perf_counter() - t_start < min_time:
+        t = time.perf_counter()
+        fn()
+        times.append(time.perf_counter() - t)
+        if len(times) >= 200:
+            break
+    return float(np.median(times)), float(np.min(times)), len(times)
+
+
+def child(name, lib, params, out_npz, min_time, repeat):
+    _, tx_build, rs_build = CASES[name]
+    if lib == "treax":
+        import jax
+
+        fn_, args = tx_build(**params)
+
+        def fn():
+            return jax.block_until_ready(fn_(*args))
+
+    else:
+        fn = rs_build(**params)
+    t = time.perf_counter()
+    res = fn()
+    first = time.perf_counter() - t
+    median, best, n = _median_time(fn, min_time, repeat)
+    np.savez(out_npz, **{k: np.asarray(v) for k, v in res.items()})
+    return dict(first_s=first, median_s=median, best_s=best, samples=n)
+
+
+# -------------------------------------------------------------------------- parent
+
+
+def _rel_diff(a_npz, b_npz):
+    a, b = np.load(a_npz), np.load(b_npz)
+    worst = 0.0
+    for key in a.files:
+        x, y = a[key], b[key]
+        if x.shape != y.shape:
+            return float("nan")
+        scale = max(np.max(np.abs(y)), 1e-300)
+        worst = max(worst, float(np.max(np.abs(x - y)) / scale))
+    return worst
+
+
+def _versions():
+    out = {}
+    for mod in ("treax", "treams_rs", "jax", "numpy"):
+        code = f"import {mod}; print({mod}.__version__)"
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        out[mod] = r.stdout.strip() or None
+    r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True,
+                       text=True)  # fmt: skip
+    out["treax_commit"] = r.stdout.strip()
+    try:
+        cpu = next(line.split(":", 1)[1].strip()
+                   for line in Path("/proc/cpuinfo").read_text().splitlines()
+                   if line.startswith("model name"))  # fmt: skip
+    except (OSError, StopIteration):
+        cpu = None
+    out["cpu"] = cpu
+    return out
+
+
+def _ncpus(spec):
+    n = 0
+    for part in spec.split(","):
+        lo, _, hi = part.partition("-")
+        n += int(hi or lo) - int(lo) + 1
+    return n
+
+
+def run_one(name, lib, params, cpus, min_time, repeat, tmp):
+    out_npz = os.path.join(tmp, f"{name}-{lib}-{abs(hash(str(params)))}.npz")
+    cmd = [sys.executable, __file__, "--child", name, lib, json.dumps(params), out_npz,
+           "--min-time", str(min_time), "--repeat", str(repeat)]  # fmt: skip
+    env = dict(os.environ, JAX_PLATFORMS="cpu")
+    if cpus:
+        cmd = ["taskset", "-c", cpus, *cmd]
+        env["TREAMS_RS_NUM_THREADS"] = str(_ncpus(cpus))
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        print(f"  {name} {params} {lib} failed:\n{r.stderr[-2000:]}", file=sys.stderr)
+        return None, None
+    return json.loads(r.stdout.strip().splitlines()[-1]), out_npz
+
+
+def _fmt(s):
+    if s is None:
+        return "—"
+    return f"{s * 1e3:.3g} ms" if s < 1 else f"{s:.3g} s"
+
+
+def format_table(records):
+    lines = ["| case | params | treax warm | treax first (compile) | treams-rs | "
+             "treams-rs / treax | rel. diff |",
+             "|---|---|---|---|---|---|---|"]  # fmt: skip
+    for r in records:
+        tx, rs = r.get("treax"), r.get("treams_rs")
+        ratio = rs["median_s"] / tx["median_s"] if tx and rs else None
+        p = " ".join(f"{k}={v}" for k, v in r["params"].items())
+        lines.append(
+            f"| {r['case']} | {p} | {_fmt(tx and tx['median_s'])} | "
+            f"{_fmt(tx and tx['first_s'])} | {_fmt(rs and rs['median_s'])} | "
+            f"{f'{ratio:.2f}x' if ratio else '—'} | "
+            f"{r['rel_diff']:.1e} |"
+        )
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--child", nargs=4, metavar=("CASE", "LIB", "PARAMS", "NPZ"))
+    ap.add_argument("--cpus", default="0-7", help="taskset CPU list ('' = no pinning)")
+    ap.add_argument("--filter", action="append", default=[])
+    ap.add_argument("--libs", default="treax,treams_rs")
+    ap.add_argument("--min-time", type=float, default=1.0)
+    ap.add_argument("--repeat", type=int, default=5)
+    ap.add_argument("--out", help="JSON results")
+    ap.add_argument("--md", help="write the Markdown table here")
+    a = ap.parse_args(argv)
+    if a.child:
+        name, lib, params, npz = a.child
+        res = child(name, lib, json.loads(params), npz, a.min_time, a.repeat)
+        print(json.dumps(res))
+        return 0
+
+    meta = dict(_versions(), cpus=a.cpus, date=time.strftime("%Y-%m-%d"))
+    print(json.dumps(meta), flush=True)
+    records = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, (grid, _, _) in CASES.items():
+            if a.filter and not any(f in name for f in a.filter):
+                continue
+            for params in grid:
+                rec = dict(case=name, params=params)
+                npzs = {}
+                for lib in a.libs.split(","):
+                    rec[lib], npzs[lib] = run_one(
+                        name, lib, params, a.cpus, a.min_time, a.repeat, tmp
+                    )
+                rec["rel_diff"] = (_rel_diff(npzs["treax"], npzs["treams_rs"])
+                                   if all(npzs.get(x) for x in ("treax", "treams_rs"))
+                                   else float("nan"))  # fmt: skip
+                records.append(rec)
+                print(format_table([rec]).splitlines()[-1], flush=True)
+    table = format_table(records)
+    print("\n" + table)
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(dict(meta=meta, records=records), indent=1))
+    if a.md:
+        Path(a.md).write_text(table + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
