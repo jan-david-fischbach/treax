@@ -38,6 +38,7 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax import lax
 from jax.typing import ArrayLike
 
 from treax.special._recurrence import (
@@ -132,9 +133,14 @@ def _yc_raw(nmax: int, z: jnp.ndarray) -> jnp.ndarray:
 
 def _h_raw(kind: int, nmax: int, z: jnp.ndarray) -> jnp.ndarray:
     hs, s, zero = _hs_raw(nmax, z)
-    j = _j_raw(nmax, z)
     small = (s > 0) if kind == 1 else (s < 0)
-    t = jnp.where(small[..., None], hs, 2 * j - hs)
+
+    def mixed():
+        return jnp.where(small[..., None], hs, 2 * _j_raw(nmax, z) - hs)
+
+    # j_n (and its Miller recurrence) is only needed on the growing side, e.g.
+    # Im z < 0 for h1: skip it when no element is there (real wave numbers)
+    t = lax.cond(jnp.all(small), lambda: hs, mixed)
     return _nan_at_zero(t, zero)
 
 

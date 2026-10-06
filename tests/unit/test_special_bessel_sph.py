@@ -373,6 +373,21 @@ class TestEdgeCases:
 # ------------------------------------------------------------------ transformations
 
 
+class TestHankelBranches:
+    """``h1``/``h2`` skip ``j_n`` when every element is on the decaying side."""
+
+    def test_mixed_equals_separate(self):
+        z = np.array([0.5 + 0.2j, 3.0 + 0j, 12.0 - 0.3j, 0.7 - 2.0j, 8 + 1j])
+        for table in (special.spherical_hankel1_table, special.spherical_hankel2_table):
+            mixed = table(12, z)  # both sides: the j_n branch
+            single = np.stack([table(12, zi[None])[0] for zi in z])
+            np.testing.assert_allclose(mixed, single, rtol=1e-14)
+            np.testing.assert_allclose(jax.jit(table, static_argnums=0)(12, z),
+                                       mixed, rtol=1e-14)  # fmt: skip
+            vm = jax.vmap(lambda x, t=table: t(12, x))(z[:, None])[:, 0]
+            np.testing.assert_allclose(vm, mixed, rtol=1e-14)
+
+
 class TestTransformations:
     @pytest.mark.parametrize("name", ["jn", "yn", "h1", "h2"])
     def test_table(self, name):
