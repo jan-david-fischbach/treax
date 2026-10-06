@@ -529,11 +529,13 @@ def child(name, lib, params, out_npz, min_time, repeat):
 
 
 def _rel_diff(a_npz, b_npz):
+    """Largest difference relative to the largest reference value; NaN if either
+    result has a NaN or the shapes differ (``max(0.0, nan)`` would hide it)."""
     a, b = np.load(a_npz), np.load(b_npz)
     worst = 0.0
     for key in a.files:
         x, y = a[key], b[key]
-        if x.shape != y.shape:
+        if x.shape != y.shape or np.isnan(x).any() or np.isnan(y).any():
             return float("nan")
         scale = max(np.max(np.abs(y)), 1e-300)
         worst = max(worst, float(np.max(np.abs(x - y)) / scale))
