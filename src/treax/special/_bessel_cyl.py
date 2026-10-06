@@ -62,6 +62,7 @@ import numpy as np
 from jax import lax
 from jax.typing import ArrayLike
 
+from treax.special._gather import compact, take_static
 from treax.special._recurrence import check_order, from_ratios, miller_ratios, upward
 
 __all__ = [
@@ -422,15 +423,15 @@ def _gather_table(t, m):
     ``inf+nanj``, an ``inf * 0`` artifact), while negation flips each part exactly.
     """
     neg, am = _negate(m)
-    g = jnp.take_along_axis(t, jnp.asarray(am), axis=-1)
-    return jnp.where(neg, -g, g)
+    g = take_static(t, am, axis=-1)
+    return jnp.where(compact(neg), -g, g)
 
 
 def _gather_scalar(t, m):
     """Order ``m`` entries (host ints, matching ``t.shape[:-1]``) from orders 0..n."""
     neg, am = _negate(m)
-    g = jnp.take_along_axis(t, jnp.asarray(am)[..., None], axis=-1)[..., 0]
-    return jnp.where(neg, -g, g)
+    g = take_static(t, am[..., None], axis=-1)[..., 0]
+    return jnp.where(compact(neg), -g, g)
 
 
 def _table(kind, mmax, z, deriv=False):

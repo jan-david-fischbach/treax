@@ -15,6 +15,7 @@ from jax.typing import ArrayLike
 
 from treax import _config, lattice
 from treax import special as sp
+from treax.special._gather import take_static
 
 __all__ = ["periodic_to_pw", "rotate", "to_sw", "translate", "translate_periodic"]
 
@@ -202,7 +203,7 @@ def to_sw(
     def gather(t):
         flat = t.reshape(t.shape[:-2] + (-1,))
         flat = jnp.broadcast_to(flat, shape + flat.shape[-1:])
-        return jnp.take_along_axis(flat, jnp.asarray(idx)[..., None], -1)[..., 0]
+        return take_static(flat, np.asarray(idx)[..., None], -1)[..., 0]
 
     tau = gather(sp.tau_fun_table(lmax, costheta))
     pi = gather(sp.pi_fun_table(lmax, costheta))

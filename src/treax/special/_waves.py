@@ -40,6 +40,7 @@ from treax.special._bessel_sph import (
     spherical_hankel1_table,
     spherical_jn_table,
 )
+from treax.special._gather import compact, take_static
 from treax.special._legendre import (
     _pi_from,
     _tau_from,
@@ -203,9 +204,9 @@ def _elementwise(table_fn, l, m, *args):  # noqa: E741
     li = np.where(inside, lb, 0)
     mi = np.where(inside, mb + lmax, lmax)
     flat = tab.reshape((*shape, -1, 3))
-    idx = jnp.asarray(li * (2 * lmax + 1) + mi)[..., None, None]
-    g = jnp.take_along_axis(flat, idx, axis=-2)[..., 0, :]
-    return jnp.where(jnp.asarray(inside)[..., None], g, jnp.zeros((), g.dtype))
+    idx = (li * (2 * lmax + 1) + mi)[..., None, None]
+    g = take_static(flat, idx, axis=-2)[..., 0, :]
+    return jnp.where(compact(inside)[..., None], g, jnp.zeros((), g.dtype))
 
 
 def vsh_X(l: ArrayLike, m: ArrayLike, theta: ArrayLike, phi: ArrayLike):  # noqa: E741
@@ -693,10 +694,10 @@ def _cyl_elementwise(kind, m, kz, krr, phi, z, k=None, pol=None):
     regular = kind.startswith("r")
     kk = None if k is None else jnp.broadcast_to(args[4], shape)
     mw, nw = _cyl(mmax, *(jnp.broadcast_to(a, shape) for a in args[:4]), kk, regular)
-    idx = jnp.asarray(np.broadcast_to(m + mmax, shape))[..., None, None]
+    idx = np.broadcast_to(m + mmax, shape)[..., None, None]
 
     def take(t):
-        return jnp.take_along_axis(t, idx, axis=-2)[..., 0, :]
+        return take_static(t, idx, axis=-2)[..., 0, :]
 
     if kind.endswith("M"):
         return take(mw)

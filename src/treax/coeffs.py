@@ -23,6 +23,7 @@ from treax.special import (
     spherical_jn_d_table,
     spherical_jn_table,
 )
+from treax.special._gather import take_static
 
 __all__ = ["fresnel", "mie", "mie_cyl", "mie_cyl_table", "mie_table"]
 
@@ -175,8 +176,8 @@ def mie(
     )
     shape = jnp.broadcast_shapes(l.shape, tab.shape[:-3])
     tab = jnp.broadcast_to(tab, shape + tab.shape[-3:])
-    idx = jnp.asarray(np.broadcast_to(l, shape))[..., None, None, None]
-    return jnp.take_along_axis(tab, idx, axis=-3)[..., 0, :, :]
+    idx = np.broadcast_to(l, shape)[..., None, None, None]
+    return take_static(tab, idx, axis=-3)[..., 0, :, :]
 
 
 # one compiled program per (lmax, shapes) instead of op-by-op dispatch
@@ -424,5 +425,5 @@ def mie_cyl(
     )
     shape = jnp.broadcast_shapes(m.shape, tab.shape[:-3])
     tab = jnp.broadcast_to(tab, shape + tab.shape[-3:])
-    idx = jnp.asarray(np.broadcast_to(m + mmax, shape))[..., None, None, None]
-    return jnp.take_along_axis(tab, idx, axis=-3)[..., 0, :, :]
+    idx = np.broadcast_to(m + mmax, shape)[..., None, None, None]
+    return take_static(tab, idx, axis=-3)[..., 0, :, :]
