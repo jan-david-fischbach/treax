@@ -161,9 +161,15 @@ the lattice vectors, the origins and cylindrical `kz` may now be traced as well.
    `lsum*_table` sums, the `*_periodic` kernels, `expandlattice`, `latticeinteraction`
    and `TMatrixC.from_array`. A given count is used as is, also for concrete inputs.
 3. **Representative-example estimate.** `treax.lattice.estimate_nshells(fn, *args)`
-   runs `fn` with concrete inputs and records the pre-pass of every lattice sum it
-   reaches. The sums are skipped: they return zeros of the right shape from
-   `jax.eval_shape`. It returns the maximum per part, already bucketed. Recording
+   records the pre-pass of every lattice sum that `fn` reaches. The sums are skipped:
+   they return zeros of the right shape from `jax.eval_shape`. It returns the maximum
+   per part, already bucketed. `fn` is traced once under `jit` with its array
+   arguments abstract and its result dropped; each sum passes its pre-pass inputs to
+   the host with `jax.debug.callback`, so XLA keeps only the computation of those
+   inputs. Running `fn` eagerly instead (the first version) dispatched the whole
+   model op by op: 10-20 s on the CPU and 20-40 s on the GPU for the qBIC benchmark,
+   against 1-2 s traced. Functions that need concrete values fall back to the eager
+   run. Recording
    wraps the whole user computation instead of re-deriving the sum arguments
    (`l_out + l_in`, origin differences, `k_rho` per `kz`, variant). This keeps it exact
    for every path, including future ones. The user picks the extremes of the
