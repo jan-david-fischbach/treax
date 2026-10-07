@@ -10,7 +10,9 @@ Every (case, library) pair runs in a fresh process pinned to the same CPU set
 and both get the same thread budget (``TREAMS_RS_NUM_THREADS`` for treams-rs; XLA uses
 the CPUs of the affinity mask). treax is timed as a ``jax.jit`` program: ``compile_s``
 is the first call (trace, compile, run), ``treax`` the median warm call. treams-rs is
-timed eagerly (it has no compilation step); ``first_s`` is its first call. Inputs are
+timed eagerly (it has no compilation step); ``first_s`` is its first call.
+``build_s`` is the setup before the first call (for the treax lattice cases mainly
+``estimate_nshells``). Inputs are
 identical; each child saves its result, and the parent reports the relative
 difference between the two libraries before reporting any time.
 
@@ -510,19 +512,23 @@ def child(name, lib, params, out_npz, min_time, repeat):
             jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
             jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
 
-        fn_, args = tx_build(**params)
+        t = time.perf_counter()
+        fn_, args = tx_build(**params)  # includes estimate_nshells of the lattice cases
+        build = time.perf_counter() - t
 
         def fn():
             return jax.block_until_ready(fn_(*args))
 
     else:
+        t = time.perf_counter()
         fn = rs_build(**params)
+        build = time.perf_counter() - t
     t = time.perf_counter()
     res = fn()
     first = time.perf_counter() - t
     median, best, n = _median_time(fn, min_time, repeat)
     np.savez(out_npz, **{k: np.asarray(v) for k, v in res.items()})
-    return dict(first_s=first, median_s=median, best_s=best, samples=n)
+    return dict(build_s=build, first_s=first, median_s=median, best_s=best, samples=n)
 
 
 # -------------------------------------------------------------------------- parent
