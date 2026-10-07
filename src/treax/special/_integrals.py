@@ -551,15 +551,27 @@ def _kambe_seeds(z, eta, x, m, nterms):
     return i_m3, i_m2, i_m1, i_0
 
 
-def _kambe_seeds_even(z, eta):
-    """I_-2, I_0: erfc closed form (_integrals.pyx:98-150)."""
+def _kambe_seeds_even(z, eta, z0=False):
+    """I_-2, I_0: erfc closed form (_integrals.pyx:98-150); with ``z0`` also I_-2(0).
+
+    All erfc values come from one call on stacked arguments: every call inlines the
+    whole Faddeeva evaluation, so separate calls multiplied the compiled code.
+    """
     sq = np.sqrt(0.5)
-    fp = erfc((z * eta - 1j / eta) * sq) * jnp.exp(-1j * z)
-    fm = erfc((z * eta + 1j / eta) * sq) * jnp.exp(1j * z)
+    args = [(z * eta - 1j / eta) * sq, (z * eta + 1j / eta) * sq]
+    if z0:
+        args.append(jnp.broadcast_to(-1j / eta * sq, jnp.shape(z)))
+    e = erfc(jnp.stack(args, -1))
+    fp = e[..., 0] * jnp.exp(-1j * z)
+    fm = e[..., 1] * jnp.exp(1j * z)
     sqpi = math.sqrt(math.pi)
     i_m2 = -0.5j * (fp - fm) * sqpi * sq
     i_0 = (fp + fm) * sqpi * 0.5 * sq / z
-    return i_m2, i_0
+    if not z0:
+        return i_m2, i_0
+    # z = 0: erfc(i/(sqrt(2) eta)) = 2 - erfc(-i/(sqrt(2) eta))
+    i_m2_z0 = -0.5j * (2 * e[..., 2] - 2) * sqpi * sq
+    return i_m2, i_0, i_m2_z0
 
 
 def _kambe_seeds_odd(z, eta, x, m, nterms):
@@ -677,7 +689,7 @@ def _kambe_core(nmin, nmax, z, eta, nterms, step=1):
     parity = nmin % 2 if step == 2 else None
     unused = jnp.zeros(z.shape, z.dtype)  # the other parity: carried, never returned
     if parity in (None, 0):
-        i_m2, i_0 = _kambe_seeds_even(zs, es)
+        i_m2, i_0, i_m2_z0 = _kambe_seeds_even(zs, es, z0=True)
     else:
         i_m2 = i_0 = unused
     if parity in (None, 1):
@@ -689,11 +701,7 @@ def _kambe_core(nmin, nmax, z, eta, nterms, step=1):
     # n >= -1, and I_-2 from the closed form (finite at z = 0)
     e0 = jnp.exp(0.5 / (es * es))
     inf = jnp.asarray(complex(np.inf, 0.0), z.dtype)
-    sq = np.sqrt(0.5)
     if parity in (None, 0):
-        fp0 = erfc(-1j / es * sq)
-        fm0 = erfc(1j / es * sq)
-        i_m2_z0 = -0.5j * (fp0 - fm0) * math.sqrt(math.pi) * sq
         i_m2 = jnp.where(zero_z, i_m2_z0, i_m2)
         i_0 = jnp.where(zero_z, inf, i_0)
     if parity in (None, 1):
