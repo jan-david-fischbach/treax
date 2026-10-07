@@ -1,10 +1,101 @@
 # treax and treams-rs
 
-[treams-rs](https://github.com/yaugenst/treams-rs) (0.1.1) is a Rust port of treams with
-analytic gradients. This page compares it with treax. The first section is the current
-state of `main`; the sections after it record how it got there (#148, #151, #149).
+[treams-rs](https://github.com/yaugenst/treams-rs) (0.2.0; 0.1.1 before #155) is a Rust
+port of treams with analytic gradients. This page compares it with treax. The first
+section is the current state of `main`; the sections after it record how it got there
+(#155, #148, #151, #149).
 
-## Current main (`f55a8eb`)
+## Current main (`b5a2b4b`, #155)
+
+**Setup.** Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz, both libraries pinned to CPUs 0-7
+(`taskset`, `TREAMS_RS_NUM_THREADS=8`); treax on the CPU and on one NVIDIA
+A100-PCIE-40GB; JAX 0.11.2, treams-rs 0.2.0 (rerun), 2026-10-07. One fresh process per
+(case, library); warm time = median of at least 1 s (3 calls for the qBIC maps).
+treams-rs is CPU only. Speedup = treams-rs time / treax time.
+
+Setup: the work before the first call of the jitted program, now recorded by the
+harness. For the lattice cases it is mostly `treax.lattice.estimate_nshells` (the
+other cases: about 0.2 s of imports, not shown). On the GPU it includes about 7-9 s of
+CUDA start-up, because it is the first JAX call of the process.
+
+First call: trace + compile + first run in a fresh process (treams-rs: its first call),
+without / with a persistent compilation cache filled by an earlier process
+(`--jax-cache`). The GPU first call of the cases without setup includes the CUDA
+start-up.
+
+Agreement: CPU, largest difference to the treams-rs result relative to its largest
+value; GPU, the same against treax on the CPU. Both from untimed runs on the same inputs.
+
+```bash
+uv run --with treams-rs python benchmarks/compare_treams_rs.py --jax-cache --cpus 0-7 \
+    --out cpu.json
+CUDA_VISIBLE_DEVICES=0 uv run python benchmarks/compare_treams_rs.py --platform cuda \
+    --jax-cache --reuse cpu.json --out gpu.json
+```
+
+| case | params | treams-rs | treax CPU | speedup CPU | treax GPU | speedup GPU | treams-rs first | treax setup CPU / GPU | treax CPU first (cold / cached) | treax GPU first (cold / cached) | agreement CPU | agreement GPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| special.spherical_jn | n=10000 lmax=10 | 19.6 ms | 17.2 ms | 1.14x | 1.39 ms | 14.1x | 22.1 ms | — | 386 ms / 195 ms | 8.87 s / 7.59 s | 4e-15 | 4e-16 |
+| special.spherical_jn | n=1000000 lmax=10 | 1.97 s | 508 ms | 3.89x | 13.3 ms | 149x | 1.99 s | — | 846 ms / 670 ms | 6.92 s / 7.66 s | 5e-15 | 6e-16 |
+| sw.translate_matrix | k=1 lmax=4 | 0.276 ms | 0.319 ms | 0.87x | 1.78 ms | 0.156x | 0.719 ms | — | 601 ms / 301 ms | 8.01 s / 8.65 s | 4e-15 | 5e-16 |
+| sw.translate_matrix | k=1 lmax=10 | 8.3 ms | 1.78 ms | 4.66x | 2.23 ms | 3.72x | 9.32 ms | — | 1.21 s / 739 ms | 7.06 s / 8.52 s | 2e-14 | 1e-15 |
+| sw.translate_matrix | k=64 lmax=10 | 545 ms | 76.6 ms | 7.12x | 4.93 ms | 111x | 549 ms | — | 1.38 s / 814 ms | 6.66 s / 7.85 s | 2e-14 | 1e-15 |
+| sphere.spectrum | k=1 lmax=10 | 1.81 ms | 0.989 ms | 1.83x | 1.63 ms | 1.11x | 2.95 ms | — | 669 ms / 304 ms | 1.03 s / 332 ms | 2e-15 | 1e-15 |
+| sphere.spectrum | k=100 lmax=10 | 109 ms | 42.6 ms | 2.56x | 2.25 ms | 48.4x | 132 ms | — | 823 ms / 351 ms | 1.1 s / 327 ms | 5e-15 | 1e-15 |
+| cluster.xs | n=8 lmax=3 k=1 | 8.4 ms | 14.5 ms | 0.58x | 3.88 ms | 2.17x | 111 ms | — | 2 s / 908 ms | 2.53 s / 845 ms | 2e-15 | 2e-15 |
+| cluster.xs | n=64 lmax=3 k=1 | 738 ms | 385 ms | 1.92x | 464 ms | 1.59x | 873 ms | — | 2.73 s / 1.35 s | 3.69 s / 1.5 s | 1e-14 | 1e-14 |
+| cluster.xs | n=8 lmax=3 k=32 | 263 ms | 148 ms | 1.78x | 9.2 ms | 28.6x | 378 ms | — | 2.17 s / 1.04 s | 2.28 s / 840 ms | 1e-09 | 2e-10 |
+| cluster.xs | n=64 lmax=3 k=16 | 12 s | 5.16 s | 2.33x | 1.62 s | 7.4x | 12.7 s | — | 7.85 s / 6.11 s | 5.91 s / 2.62 s | 8e-10 | 4e-10 |
+| cluster.xs | n=216 lmax=3 k=1 | 13.5 s | 6.55 s | 2.07x | 1.74 s | 7.79x | 13.7 s | — | 9.61 s / 7.82 s | 9.3 s / 2.88 s | 2e-14 | 3e-14 |
+| cluster.field | npts=101 lmax=3 | 30.1 ms | 83 ms | 0.36x | 3.49 ms | 8.62x | 73.5 ms | — | 2.68 s / 1.12 s | 3.75 s / 997 ms | 3e-14 | 3e-14 |
+| array.spectrum | k=1 lmax=3 | 3.82 ms | 3.05 ms | 1.25x | 5.68 ms | 0.672x | 29.1 ms | 2.22 s / 9.77 s | 5.84 s / 1.9 s | 10.3 s / 1.91 s | 4e-17 | 5e-16 |
+| array.spectrum | k=20 lmax=3 | 96.5 ms | 41.9 ms | 2.30x | 5.83 ms | 16.6x | 128 ms | 2.4 s / 11.2 s | 6.73 s / 2.03 s | 10.6 s / 1.86 s | 3e-15 | 2e-15 |
+| cluster.grad | n=8 lmax=2 k=1 | 367 ms | 6.4 ms | 57.27x | 3.68 ms | 99.7x | 2.97 s | — | 3.24 s / 1.54 s | 5.99 s / 1.43 s | 9e-15 | 5e-15 |
+| cluster.grad | n=8 lmax=2 k=16 | 6.43 s | 66 ms | 97.41x | 4.79 ms | 1340x | 8.55 s | — | 3.33 s / 1.64 s | 5.65 s / 1.43 s | 4e-09 | 1e-09 |
+| qbic.asymmetry_map | kind=asymmetry nwl=200 n=20 lmax=3 | 36.1 s | 22.6 s | 1.59x | 380 ms | 94.8x | 35.9 s | 1.53 s / 5.48 s | 33.1 s / 24.7 s | 22.3 s / 2.77 s | 1e-13 | 2e-14 |
+| qbic.angle_map | kind=angle nwl=200 n=20 lmax=3 | 41.9 s | 22.6 s | 1.85x | 381 ms | 110x | 42 s | 1.54 s / 9.88 s | 33.3 s / 24.9 s | 22.1 s / 2.75 s | 6e-13 | 9e-14 |
+
+Summary:
+
+- **CPU, warm:** treax is faster than treams-rs in 16 of 19 cases: 1.6-1.9x on the qBIC
+  maps, about 2x on large clusters and 57-97x on gradients.
+  - Slower: `translate` at lmax 4 (0.87x), the single-frequency 8-sphere solve (0.58x)
+    and the field map (0.36x). Small calls (below about 15 ms) vary by 30-50 % between runs for
+    both libraries; the 8-sphere solve measured 9.3 ms (0.97x) in a run an hour earlier.
+- **GPU (A100):** 7-150x on batched work, 0.38 s for a 4000-configuration qBIC map,
+  about 1300x on the gradient. Single small calls stay latency bound (`translate` at
+  lmax 4: 0.16x, one array wave number: 0.67x).
+- **Setup and first call:** the setup of the lattice cases dropped from 24-31 s to
+  1.5-2.4 s on the CPU (table below). treams-rs is still ahead on the first call
+  except for runs that take seconds anyway.
+- **Agreement** is unchanged: 16 cases agree to <= 6e-13, the three multi-wavelength
+  cases with +z incidence to 1e-9 (#152).
+- **treams-rs 0.2.0** runs within the run-to-run variation of 0.1.1 on these cases.
+
+### What #155 changed
+
+Lattice cases, same machine. Setup "before" is `main` at `9931268` measured on
+2026-10-07 (`estimate_nshells` evaluated the model eagerly). The first calls "before"
+are from the `f55a8eb` table below; `main` up to `9931268` changed them by at most
+10 % (re-check below).
+
+| case | params | setup CPU before / after | CPU first cold before / after | GPU first cold before / after | GPU first cached before / after |
+|---|---|---|---|---|---|
+| array.spectrum | k=1 lmax=3 | 24.2 s / 2.22 s | 7.49 s / 5.84 s | 14.7 s / 10.3 s | 1.91 s / 1.91 s |
+| array.spectrum | k=20 lmax=3 | 26.8 s / 2.4 s | 9.23 s / 6.73 s | 15.2 s / 10.6 s | 1.82 s / 1.86 s |
+| qbic.asymmetry_map | kind=asymmetry nwl=200 n=20 lmax=3 | 30.3 s / 1.53 s | 36.4 s / 33.1 s | 54.8 s / 22.3 s | 4.13 s / 2.77 s |
+| qbic.angle_map | kind=angle nwl=200 n=20 lmax=3 | 31 s / 1.54 s | 36.1 s / 33.3 s | 54.9 s / 22.1 s | 4.08 s / 2.75 s |
+
+- `estimate_nshells` traces the model once and computes only the inputs of the
+  shell-count pre-passes, instead of evaluating the model op by op: 15-20x less setup.
+- Compilation of the lattice programs: fusion barriers between the regions of the
+  complex error function, one `erfc` call for all even Kambe seeds and the in-plane
+  special case computed once. The qBIC GPU compilation goes from about 50 s to about
+  20 s; the CPU first calls of the qBIC maps are dominated by the run itself (22 s).
+- The qBIC warm GPU time (494 ms before) was already about 380 ms on `main` before
+  #155 (#145 and #146 had changed the program); #155 leaves it unchanged within 3 %.
+
+## Before #155 (`f55a8eb`, treams-rs 0.1.1)
 
 **Setup.** Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz, both libraries pinned to CPUs 0-7 (`taskset`,
 `TREAMS_RS_NUM_THREADS=8`); treax on the CPU and on one NVIDIA A100-PCIE-40GB; JAX

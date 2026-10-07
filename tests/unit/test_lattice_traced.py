@@ -75,12 +75,154 @@ class TestNshells:
         with pytest.raises(ValueError, match="no lattice sum"):
             lattice.estimate_nshells(lambda: None)
 
-    @pytest.mark.slow  # four eager runs of the S-matrix chain, ~12 s
     def test_estimate_of_simulation(self, sph):
         ns = lattice.estimate_nshells(
             lambda: [_tr(sph, p, kx) for p in (450.0, 550.0) for kx in (0.0, 0.004)]
         )
         assert ns == NS
+
+
+def _eager_nshells(fn, *args, **kwargs):
+    """The reference: ``fn`` evaluated eagerly with the lattice sums skipped."""
+    rec = {}
+    token = lattice._real._RECORD.set(rec)
+    try:
+        fn(*args, **kwargs)
+    finally:
+        lattice._real._RECORD.reset(token)
+    return rec.get("real", 0), rec.get("rec", 0)
+
+
+def _traced_nshells(fn, *args, outputs=True, **kwargs):
+    """``estimate_nshells`` without the fallbacks: fails if this way fails."""
+    rec = {}
+    token = lattice._real._RECORD.set(rec)
+    try:
+        lattice._lsum._record_traced(fn, args, kwargs, outputs)
+    finally:
+        lattice._real._RECORD.reset(token)
+    return rec.get("real", 0), rec.get("rec", 0)
+
+
+#: (kpar, lattice, shifts) of every lattice sum variant
+_VARIANTS = {
+    "sw3d": ([0.1, 0.2, 0.05], np.diag([1.0, 1.2, 0.9]), [[0.1, 0.2, 0.3], [0, 0, 0]]),
+    "sw2d": ([0.1, 0.2], [[1.0, 0.0], [0.3, 1.1]], [[0.1, 0.2], [0.4, 0.0]]),
+    "sw2d_shift": (
+        [0.1, 0.2],
+        [[1.0, 0.0], [0.3, 1.1]],
+        [[0.1, 0.2, 0.3], [0.4, 0, 0]],
+    ),
+    "sw1d": (0.2, 1.3, [0.1, 0.4]),
+    "sw1d_shift": (0.2, 1.3, [[0.1, 0.2, 0.3], [0.0, 0.0, 0.4]]),
+    "cw2d": ([0.1, 0.2], [[1.0, 0.0], [0.3, 1.1]], [[0.1, 0.2], [0.4, 0.0]]),
+    "cw1d": (0.2, 1.3, [0.1, 0.4]),
+    "cw1d_shift": (0.2, 1.3, [[0.1, 0.2], [0.4, 0.0]]),
+}
+
+
+class TestEstimateTraced:
+    """``estimate_nshells`` runs the pre-passes in one program without the model."""
+
+    @pytest.mark.parametrize("variant", sorted(_VARIANTS))
+    @pytest.mark.parametrize(
+        ("k", "scale"), [(1.7, 1.0), (np.array([0.3, 4.0]), 1.0), (2.0 + 0.1j, 2.5)]
+    )
+    def test_matches_eager(self, variant, k, scale):
+        kpar, a, r = (np.asarray(x, float) for x in _VARIANTS[variant])
+        args = (3, k, kpar / scale, a * scale, r * scale)
+        if np.ndim(k):
+            args = (3, k[:, None], kpar / scale, a * scale, r * scale)
+        f = getattr(lattice, f"lsum{variant}_table")
+        ref = _eager_nshells(f, *args)
+        assert _traced_nshells(f, *args) == ref
+        assert lattice.estimate_nshells(f, *args) == ref
+
+    def test_does_not_evaluate_eagerly(self):
+        seen = []
+
+        def fn(k):
+            seen.append(isinstance(k, jax.core.Tracer))
+            return lattice.lsumsw1d_shift_table(2, k, 0.0, 1.0, [0.0, 0.0, 0.1])
+
+        assert lattice.estimate_nshells(fn, np.array(2.0)) == _eager_nshells(fn, 2.0)
+        assert seen[0]
+
+    def test_concrete_control_flow_falls_back(self):
+        def fn(k):
+            k = k if float(k) > 1 else 2 * k  # needs a concrete k
+            return lattice.lsumsw1d_shift_table(2, k, 0.0, 1.0, [0.0, 0.0, 0.1])
+
+        for k in (0.6, 3.0):
+            ref = _eager_nshells(fn, np.array(k))
+            assert lattice.estimate_nshells(fn, np.array(k)) == ref
+
+    def test_errors_propagate(self):
+        def fn(k):
+            raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            lattice.estimate_nshells(fn, np.array(1.0))
+
+    def test_pytree_and_keyword_arguments(self, sph):
+        def fn(lat, *, kpar):
+            return sph.latticeinteraction.solve(lat, kpar)
+
+        lat, kpar = treax.Lattice.square(450.0), np.array([0.002, 0.0])
+        ref = _eager_nshells(fn, lat, kpar=kpar)
+        assert _traced_nshells(fn, lat, kpar=kpar) == ref
+        assert lattice.estimate_nshells(fn, lat, kpar=kpar) == ref
+
+    def test_vmap_and_map_k_take_maximum(self):
+        def one(k):
+            return lattice.lsumsw1d_shift_table(2, k, 0.0, 1.0, [0.0, 0.0, 0.1])
+
+        ks = np.array([0.5, 3.0, 20.0])
+        ref = _eager_nshells(lambda: [one(k) for k in ks])
+        mapped = functools.partial(treax.map_k, jax.vmap(one), batch_size=1, scan=True)
+        for fn in (jax.vmap(one), mapped):
+            # the inputs cannot leave the vmap/loop trace: host callback instead
+            with pytest.raises(jax.errors.UnexpectedTracerError):
+                _traced_nshells(fn, ks)
+            if lattice._real._has_cpu():  # host callbacks need a CPU device
+                assert _traced_nshells(fn, ks, outputs=False) == ref
+                assert lattice.estimate_nshells(fn, ks) == ref
+            else:  # eager run with traced inputs inside vmap: treams' cap
+                assert lattice.estimate_nshells(fn, ks) == (199, 199)
+
+    def test_without_cpu_device(self, monkeypatch):
+        """``JAX_PLATFORMS=cuda``: no host callbacks, the outputs still work."""
+        monkeypatch.setattr(lattice._real, "_has_cpu", lambda: False)
+
+        def one(k):
+            return lattice.lsumsw1d_shift_table(2, k, 0.0, 1.0, [0.0, 0.0, 0.1])
+
+        seen = []
+
+        def fn(ks):
+            seen.append(isinstance(ks, jax.core.Tracer))
+            return jax.vmap(one)(ks)
+
+        ks = np.array([0.5, 3.0, 20.0])
+        assert lattice.estimate_nshells(one, ks[2]) == _eager_nshells(one, ks[2])
+        # vmap: the eager run, whose sums see traced inputs and take treams' cap
+        assert lattice.estimate_nshells(fn, ks) == (199, 199)
+        assert seen == [True, False]
+
+    def test_explicit_nshells_recorded(self, sph):
+        def fn(kx):
+            return _tr(sph, 500.0, kx, nshells=(3, 4))
+
+        assert _traced_nshells(fn, np.array(0.001)) == (3, 4)
+        assert lattice.estimate_nshells(fn, np.array(0.001)) == (3, 4)
+
+    def test_estimate_of_simulation_traced(self, sph):
+        def sweep(p, kx):
+            return [_tr(sph, pi, ki) for pi in p for ki in kx]
+
+        args = (np.array([450.0, 550.0]), np.array([0.0, 0.004]))
+        assert _traced_nshells(sweep, *args) == NS
+        assert lattice.estimate_nshells(sweep, *args) == NS
 
 
 class TestTracedLattice:

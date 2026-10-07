@@ -48,7 +48,8 @@ jax 0.11.2. Kernel benchmarks: [e4.7](benchmarks/e4.7.md) (lattice sums),
        return tm.latticeinteraction.solve(lattice, jnp.stack([kx, 0.0]), nshells=nshells)
 
 
-   # extremes of the sweep, concrete and outside jit (the sums are skipped: cheap)
+   # extremes of the sweep, outside jit: one small program computes only the inputs
+   # of the shell-count pre-passes (the sums and the rest of the model are skipped)
    nshells = treax.lattice.estimate_nshells(
        lambda: [solve(p, kx) for p in (450.0, 550.0) for kx in (0.0, 0.004)]
    )

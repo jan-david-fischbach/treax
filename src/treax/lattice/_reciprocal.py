@@ -151,7 +151,11 @@ def _rec_nshells(dim, lmax, k, kpar, a, eta, tol=R.TOL):
 
 def _nshells(nshells, dim, lmax, k, kpar, a, eta):
     if nshells is None:
-        return R._record("rec", _rec_nshells(dim, lmax, k, kpar, a, eta))
+
+        def prepass(k, kpar, a, eta):
+            return _rec_nshells(dim, lmax, k, kpar, a, eta)
+
+        return R._prepass("rec", prepass, R.MAX_SHELLS[dim], k, kpar, a, eta)
     return R._record("rec", R._check_nshells(nshells))
 
 
@@ -191,12 +195,13 @@ def _special_or_both(special, special_fn, general_fn, mask):
     batched and both run.
     """
     out = jax.eval_shape(general_fn)
+    sp = special_fn()  # once, outside the branches: both would compile their own copy
 
     def only():
-        return jnp.broadcast_to(special_fn(), out.shape).astype(out.dtype)
+        return jnp.broadcast_to(sp, out.shape).astype(out.dtype)
 
     def both():
-        return jnp.where(mask(special), special_fn(), general_fn())
+        return jnp.where(mask(special), sp, general_fn())
 
     return jax.lax.cond(jnp.all(special), only, both)
 

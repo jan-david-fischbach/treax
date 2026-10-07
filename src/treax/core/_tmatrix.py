@@ -61,6 +61,36 @@ def _material_chiral(material) -> bool:
         return True
 
 
+@jax.custom_jvp
+def _block_diag(*blocks):
+    """Block-diagonal ``(..., N, N)`` matrix of square ``(..., m, m)`` blocks.
+
+    The primal is a chain of in-place block updates (a single scatter is two orders of
+    magnitude slower on GPUs). The chain transposes into one full copy per block, so
+    the tangent is built from padded rows instead, which transposes into slices.
+    """
+    n = sum(b.shape[-1] for b in blocks)
+    out = jnp.zeros((*blocks[0].shape[:-2], n, n), jnp.result_type(*blocks))
+    i = 0
+    for b in blocks:
+        m = b.shape[-1]
+        out = out.at[..., i : i + m, i : i + m].set(b)
+        i += m
+    return out
+
+
+@_block_diag.defjvp
+def _block_diag_jvp(primals, tangents):
+    out = _block_diag(*primals)
+    n, i, rows = out.shape[-1], 0, []
+    for t in tangents:
+        m = t.shape[-1]
+        pad = [(0, 0)] * (t.ndim - 1) + [(i, n - i - m)]
+        rows.append(jnp.pad(t.astype(out.dtype), pad))
+        i += m
+    return out, jnp.concatenate(rows, -2)
+
+
 #: smallest number of modes for the block path (dense is faster below, measured on CPU)
 _BLOCK_MIN_MODES = 512
 
@@ -276,13 +306,7 @@ class _TMatrixBase(PhysicsArray):
         basis = cls._cluster_basis(tmats, positions)
         datas = [tm.data for tm in tmats]
         kk = max(d.shape[0] for d in datas)
-        n = len(basis)
-        data = jnp.zeros((kk, n, n), jnp.result_type(*datas))
-        i = 0
-        for d in datas:
-            m = d.shape[-1]
-            data = data.at[:, i : i + m, i : i + m].set(jnp.broadcast_to(d, (kk, m, m)))
-            i += m
+        data = _block_diag(*(jnp.broadcast_to(d, (kk, *d.shape[-2:])) for d in datas))
         return cls(data, first.k0, basis, material=first.material,
                    poltype=first.poltype)  # fmt: skip
 
