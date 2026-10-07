@@ -286,6 +286,34 @@ class TestKAxis:
         fd = (jnp.sum(f(pos, 0.3 + h)) - jnp.sum(f(pos, 0.3 - h))) / (2 * h)
         np.testing.assert_allclose(gr, fd, rtol=1e-6)
 
+    def test_block_diag_derivatives(self):
+        from jax.test_util import check_grads
+
+        from treax.core._tmatrix import _block_diag
+
+        rng = np.random.default_rng(0)
+        blocks = [
+            jnp.asarray(rng.random((3, m, m)) + 1j * rng.random((3, m, m)))
+            for m in (2, 4, 1)
+        ]
+        blocks[2] = blocks[2].real  # mixed dtypes
+        out = _block_diag(*blocks)
+        ref = jax.scipy.linalg.block_diag(*(b[1] for b in blocks))
+        np.testing.assert_array_equal(out[1], ref)
+        assert out.dtype == jnp.complex128
+        check_grads(_block_diag, blocks, order=2, modes=("fwd", "rev"))
+
+        # cluster of unequal blocks: derivatives through the assembly
+        k0 = jnp.array([1.0, 1.5])
+        t1 = TMatrix.sphere(1, k0, 0.3, [4.0, 1])
+        t2 = TMatrix.sphere(2, k0, 0.4, [4.0, 1])
+
+        def g(pos):
+            return jnp.abs(TMatrix.cluster([t2, t1], pos).data).sum()
+
+        pos = jnp.array([[0.0, 0, 0], [0.8, 0.1, 0.2]])
+        check_grads(g, (pos,), order=1, modes=("fwd", "rev"))
+
 
 @pytest.mark.oracle
 @pytest.mark.filterwarnings("ignore:'where' used without 'out'")
