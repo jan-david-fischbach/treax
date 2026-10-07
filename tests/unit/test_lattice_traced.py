@@ -75,7 +75,6 @@ class TestNshells:
         with pytest.raises(ValueError, match="no lattice sum"):
             lattice.estimate_nshells(lambda: None)
 
-    @pytest.mark.slow  # four eager runs of the S-matrix chain, ~12 s
     def test_estimate_of_simulation(self, sph):
         ns = lattice.estimate_nshells(
             lambda: [_tr(sph, p, kx) for p in (450.0, 550.0) for kx in (0.0, 0.004)]
