@@ -17,6 +17,7 @@ The dispatchers ``lsumsw``/``lsumcw`` (and ``realsum*``/``recsum*``, plus their
 shifted variants.
 """
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -76,12 +77,10 @@ def split_nshells(nshells):
 def estimate_nshells(fn, *args, **kwargs):
     """Shell counts ``(n_real, n_rec)`` that the lattice sums of ``fn`` would use.
 
-    Calls ``fn(*args, **kwargs)`` with concrete, representative inputs (outside of
-    ``jit``) and records the host pre-pass of every lattice sum it evaluates (the
-    sums themselves are skipped: they return zeros, so this is cheap). The maximum
-    over all sums is returned, rounded up to the ADR-005 buckets. Pass it as
-    ``nshells`` to the traced version of the computation, so that it uses a
-    sufficient truncation instead of treams' fixed cap and compiles once::
+    Evaluates the host pre-pass of every lattice sum that ``fn(*args, **kwargs)``
+    evaluates and returns the maximum over all sums, rounded up to the ADR-005
+    buckets. Pass it as ``nshells`` to the traced version of the computation, so that
+    it uses a sufficient truncation instead of treams' fixed cap and compiles once::
 
         def solve(pitch, kx, nshells=None):
             lattice = treax.Lattice.square(pitch)
@@ -91,6 +90,14 @@ def estimate_nshells(fn, *args, **kwargs):
             lambda: [solve(p, kx) for p in (450.0, 550.0) for kx in (0.0, 0.004)]
         )
         grad = jax.jit(jax.grad(lambda p, kx: loss(solve(p, kx, nshells))))
+
+    ``fn`` is traced once with its array arguments abstract and its result discarded,
+    so the compiled program only computes the inputs of the pre-passes (wave numbers,
+    ``kpar``, lattice vectors, shifts): the lattice sums, Mie coefficients, solves and
+    the rest of ``fn`` are neither evaluated nor compiled. A function that needs
+    concrete values (Python control flow on array values, or array arguments that
+    select static choices such as the diffraction orders) is evaluated eagerly
+    instead, with the lattice sums skipped.
 
     The counts must cover the whole parameter range of the traced computation:
     evaluate the extremes (largest ``k0``, largest ``kpar``, smallest and largest
@@ -112,12 +119,37 @@ def estimate_nshells(fn, *args, **kwargs):
     rec = {}
     token = _real._RECORD.set(rec)
     try:
-        fn(*args, **kwargs)
+        try:
+            _record_traced(fn, args, kwargs)
+        except Exception:  # noqa: BLE001 - needs concrete values: evaluate eagerly
+            rec.clear()
+            fn(*args, **kwargs)
     finally:
         _real._RECORD.reset(token)
     if not rec:
         raise ValueError("the function evaluated no lattice sum")
     return rec.get("real", 0), rec.get("rec", 0)
+
+
+def _record_traced(fn, args, kwargs):
+    """Run the pre-passes of ``fn`` in one jitted program without its result.
+
+    Array leaves of the arguments are traced, other leaves (Python numbers, strings,
+    static fields) stay as they are. The result is dropped, so XLA removes everything
+    but the inputs of the pre-pass callbacks.
+    """
+    leaves, tree = jax.tree.flatten((args, kwargs))
+    dyn = [i for i, x in enumerate(leaves) if isinstance(x, jax.Array | np.ndarray)]
+
+    def run(*vals):
+        full = list(leaves)
+        for i, v in zip(dyn, vals, strict=True):
+            full[i] = v
+        a, kw = jax.tree.unflatten(tree, full)
+        fn(*a, **kw)
+
+    jax.jit(run)(*(leaves[i] for i in dyn))
+    jax.effects_barrier()
 
 
 def _gather(table, layout, l, m):  # noqa: E741

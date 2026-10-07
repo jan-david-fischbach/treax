@@ -24,6 +24,7 @@ for ``r = 0``) are left out, as treams does for ``r = 0``.
 import contextvars
 import functools
 import math
+import threading
 
 import jax
 import jax.numpy as jnp
@@ -199,11 +200,33 @@ def _lattice(a, dim):
 _RECORD = contextvars.ContextVar("treax_lattice_record", default=None)
 
 
-def _record(part, n):
-    rec = _RECORD.get()
+_RECORD_LOCK = threading.Lock()
+
+
+def _record(part, n, rec=None):
+    rec = _RECORD.get() if rec is None else rec
     if rec is not None:
-        rec[part] = max(rec.get(part, 0), n)
+        with _RECORD_LOCK:
+            rec[part] = max(rec.get(part, 0), n)
     return n
+
+
+def _prepass(part, prepass, cap, *vals):
+    """Shell count of the pre-pass ``prepass(*vals)``, recorded while estimating.
+
+    While :func:`treax.lattice.estimate_nshells` traces with abstract inputs, the
+    pre-pass runs on the host when the program executes (a callback with the
+    concrete ``vals``), and the sum uses ``cap`` (it is not evaluated).
+    """
+    rec = _RECORD.get()
+    if rec is not None and _concrete(*vals) is None:
+
+        def host(*vals):
+            _record(part, prepass(*vals), rec)
+
+        jax.debug.callback(host, *vals)
+        return cap
+    return _record(part, prepass(*vals))
 
 
 def _check_nshells(nshells):
@@ -213,9 +236,13 @@ def _check_nshells(nshells):
     return nshells
 
 
-def _nshells(nshells, dim, *args, order0):
+def _nshells(nshells, dim, lmax, k, a, r, eta, *, order0):
     if nshells is None:
-        return _record("real", _real_nshells(dim, *args, order0=order0))
+
+        def prepass(k, a, r, eta):
+            return _real_nshells(dim, lmax, k, a, r, eta, order0=order0)
+
+        return _prepass("real", prepass, MAX_SHELLS[dim], k, a, r, eta)
     return _record("real", _check_nshells(nshells))
 
 

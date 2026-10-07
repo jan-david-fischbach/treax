@@ -151,7 +151,11 @@ def _rec_nshells(dim, lmax, k, kpar, a, eta, tol=R.TOL):
 
 def _nshells(nshells, dim, lmax, k, kpar, a, eta):
     if nshells is None:
-        return R._record("rec", _rec_nshells(dim, lmax, k, kpar, a, eta))
+
+        def prepass(k, kpar, a, eta):
+            return _rec_nshells(dim, lmax, k, kpar, a, eta)
+
+        return R._prepass("rec", prepass, R.MAX_SHELLS[dim], k, kpar, a, eta)
     return R._record("rec", R._check_nshells(nshells))
 
 
