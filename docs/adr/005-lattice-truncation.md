@@ -164,12 +164,15 @@ the lattice vectors, the origins and cylindrical `kz` may now be traced as well.
    records the pre-pass of every lattice sum that `fn` reaches. The sums are skipped:
    they return zeros of the right shape from `jax.eval_shape`. It returns the maximum
    per part, already bucketed. `fn` is traced once under `jit` with its array
-   arguments abstract and its result dropped; each sum passes its pre-pass inputs to
-   the host with `jax.debug.callback`, so XLA keeps only the computation of those
-   inputs. Running `fn` eagerly instead (the first version) dispatched the whole
-   model op by op: 10-20 s on the CPU and 20-40 s on the GPU for the qBIC benchmark,
-   against 1-2 s traced. Functions that need concrete values fall back to the eager
-   run. Recording
+   arguments abstract. Its result is dropped and the program returns the pre-pass
+   inputs of the sums instead, so XLA keeps only their computation; the pre-passes
+   then run on the host. Sums inside `vmap` or loops, whose inputs cannot leave
+   that trace, send them to the host with `io_callback` instead. Host callbacks need
+   a CPU device, which `JAX_PLATFORMS=cuda` does not create; without one, such sums
+   take treams' cap, as before. Functions that need concrete values fall back to the
+   eager run. Running `fn` eagerly (the first version) dispatched the whole model op
+   by op: 15-30 s on the CPU and about 30 s on the GPU for the qBIC and array
+   benchmarks, against 1-2 s traced. Recording
    wraps the whole user computation instead of re-deriving the sum arguments
    (`l_out + l_in`, origin differences, `k_rho` per `kz`, variant). This keeps it exact
    for every path, including future ones. The user picks the extremes of the

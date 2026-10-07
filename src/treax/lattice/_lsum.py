@@ -119,10 +119,15 @@ def estimate_nshells(fn, *args, **kwargs):
     rec = {}
     token = _real._RECORD.set(rec)
     try:
-        try:
-            _record_traced(fn, args, kwargs)
-        except Exception:  # noqa: BLE001 - needs concrete values: evaluate eagerly
-            rec.clear()
+        # pre-pass inputs as program outputs; inside vmap or loops (they cannot leave
+        # the trace) through a host callback, which needs a CPU device
+        for outputs in (True, False) if _real._has_cpu() else (True,):
+            try:
+                _record_traced(fn, args, kwargs, outputs)
+                break
+            except Exception:  # noqa: BLE001 - next way, finally the eager run
+                rec.clear()
+        else:
             fn(*args, **kwargs)
     finally:
         _real._RECORD.reset(token)
@@ -131,15 +136,17 @@ def estimate_nshells(fn, *args, **kwargs):
     return rec.get("real", 0), rec.get("rec", 0)
 
 
-def _record_traced(fn, args, kwargs):
+def _record_traced(fn, args, kwargs, outputs=True):
     """Run the pre-passes of ``fn`` in one jitted program without its result.
 
     Array leaves of the arguments are traced, other leaves (Python numbers, strings,
-    static fields) stay as they are. The result is dropped, so XLA removes everything
-    but the inputs of the pre-pass callbacks.
+    static fields) stay as they are. The result of ``fn`` is dropped, so XLA keeps
+    only the computation of the pre-pass inputs: the outputs of the program
+    (``outputs``) or the arguments of the pre-pass callbacks.
     """
     leaves, tree = jax.tree.flatten((args, kwargs))
     dyn = [i for i, x in enumerate(leaves) if isinstance(x, jax.Array | np.ndarray)]
+    sink = [] if outputs else None
 
     def run(*vals):
         full = list(leaves)
@@ -147,9 +154,16 @@ def _record_traced(fn, args, kwargs):
             full[i] = v
         a, kw = jax.tree.unflatten(tree, full)
         fn(*a, **kw)
+        return [vals for _, _, vals in sink] if outputs else None
 
-    jax.jit(run)(*(leaves[i] for i in dyn))
+    token = _real._SINK.set(sink)
+    try:
+        out = jax.jit(run)(*(leaves[i] for i in dyn))
+    finally:
+        _real._SINK.reset(token)
     jax.effects_barrier()
+    for (part, prepass, _), vals in zip(sink or (), out or (), strict=True):
+        _real._record(part, prepass(*(np.asarray(v) for v in vals)))
 
 
 def _gather(table, layout, l, m):  # noqa: E741

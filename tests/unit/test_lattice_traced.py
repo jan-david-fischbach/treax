@@ -93,12 +93,12 @@ def _eager_nshells(fn, *args, **kwargs):
     return rec.get("real", 0), rec.get("rec", 0)
 
 
-def _traced_nshells(fn, *args, **kwargs):
-    """``estimate_nshells`` without the eager fallback: fails if tracing fails."""
+def _traced_nshells(fn, *args, outputs=True, **kwargs):
+    """``estimate_nshells`` without the fallbacks: fails if this way fails."""
     rec = {}
     token = lattice._real._RECORD.set(rec)
     try:
-        lattice._lsum._record_traced(fn, args, kwargs)
+        lattice._lsum._record_traced(fn, args, kwargs, outputs)
     finally:
         lattice._real._RECORD.reset(token)
     return rec.get("real", 0), rec.get("rec", 0)
@@ -181,8 +181,33 @@ class TestEstimateTraced:
         ref = _eager_nshells(lambda: [one(k) for k in ks])
         mapped = functools.partial(treax.map_k, jax.vmap(one), batch_size=1, scan=True)
         for fn in (jax.vmap(one), mapped):
-            assert _traced_nshells(fn, ks) == ref
-            assert lattice.estimate_nshells(fn, ks) == ref
+            # the inputs cannot leave the vmap/loop trace: host callback instead
+            with pytest.raises(jax.errors.UnexpectedTracerError):
+                _traced_nshells(fn, ks)
+            if lattice._real._has_cpu():  # host callbacks need a CPU device
+                assert _traced_nshells(fn, ks, outputs=False) == ref
+                assert lattice.estimate_nshells(fn, ks) == ref
+            else:  # eager run with traced inputs inside vmap: treams' cap
+                assert lattice.estimate_nshells(fn, ks) == (199, 199)
+
+    def test_without_cpu_device(self, monkeypatch):
+        """``JAX_PLATFORMS=cuda``: no host callbacks, the outputs still work."""
+        monkeypatch.setattr(lattice._real, "_has_cpu", lambda: False)
+
+        def one(k):
+            return lattice.lsumsw1d_shift_table(2, k, 0.0, 1.0, [0.0, 0.0, 0.1])
+
+        seen = []
+
+        def fn(ks):
+            seen.append(isinstance(ks, jax.core.Tracer))
+            return jax.vmap(one)(ks)
+
+        ks = np.array([0.5, 3.0, 20.0])
+        assert lattice.estimate_nshells(one, ks[2]) == _eager_nshells(one, ks[2])
+        # vmap: the eager run, whose sums see traced inputs and take treams' cap
+        assert lattice.estimate_nshells(fn, ks) == (199, 199)
+        assert seen == [True, False]
 
     def test_explicit_nshells_recorded(self, sph):
         def fn(kx):

@@ -29,6 +29,7 @@ import threading
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.experimental import io_callback
 from jax.typing import ArrayLike
 
 from treax import _config
@@ -200,7 +201,20 @@ def _lattice(a, dim):
 _RECORD = contextvars.ContextVar("treax_lattice_record", default=None)
 
 
+#: set by :func:`treax.lattice.estimate_nshells` while tracing: a list that collects
+#: ``(part, prepass, vals)`` of the sums with traced inputs (returned by the program);
+#: None: the inputs reach the host through a callback instead
+_SINK = contextvars.ContextVar("treax_lattice_sink", default=None)
+
 _RECORD_LOCK = threading.Lock()
+
+
+def _has_cpu():
+    """Whether host callbacks work: they place their inputs on a CPU device."""
+    try:
+        return bool(jax.local_devices(backend="cpu"))
+    except RuntimeError:  # JAX_PLATFORMS without "cpu"
+        return False
 
 
 def _record(part, n, rec=None):
@@ -215,16 +229,24 @@ def _prepass(part, prepass, cap, *vals):
     """Shell count of the pre-pass ``prepass(*vals)``, recorded while estimating.
 
     While :func:`treax.lattice.estimate_nshells` traces with abstract inputs, the
-    pre-pass runs on the host when the program executes (a callback with the
-    concrete ``vals``), and the sum uses ``cap`` (it is not evaluated).
+    sum uses ``cap`` (it is not evaluated) and the pre-pass runs later with the
+    concrete ``vals``: they are outputs of the traced program (``_SINK``) or, inside
+    ``vmap`` or loops, where they cannot leave the trace, go to the host through a
+    callback when the program executes.
     """
     rec = _RECORD.get()
     if rec is not None and _concrete(*vals) is None:
+        sink = _SINK.get()
+        if sink is not None:
+            sink.append((part, prepass, vals))
+            return cap
+        if not _has_cpu():  # no host callbacks: treams' cap (prepass of traced vals)
+            return _record(part, prepass(*vals))
 
         def host(*vals):
             _record(part, prepass(*vals), rec)
 
-        jax.debug.callback(host, *vals)
+        io_callback(host, None, *vals)  # effectful: XLA keeps it
         return cap
     return _record(part, prepass(*vals))
 
