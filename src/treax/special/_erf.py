@@ -219,12 +219,13 @@ def _w_parts(v):
     # one Weideman evaluation: on the real axis in the Taylor strip, else at v
     v_w = jnp.where(use_cf, jnp.zeros_like(v), v)
     v_w = jnp.where(use_taylor, jax.lax.complex(x, jnp.zeros_like(x)), v_w)
-    w_w = _weideman(v_w)
-    g_taylor = _dawson_taylor(x, y, jnp.imag(w_w) * (_SQRT_PI / 2))
-    g_cf = _continued_fraction(jnp.where(use_cf, v, jnp.full_like(v, 1j * _R_CF)))
+    _b = jax.lax.optimization_barrier
+    w_w = _b(_weideman(v_w))
+    g_taylor = _b(_dawson_taylor(x, y, jnp.imag(w_w) * (_SQRT_PI / 2)))
+    g_cf = _b(_continued_fraction(jnp.where(use_cf, v, jnp.full_like(v, 1j * _R_CF))))
     # near the real axis the continued fraction is the Dawson part only
     cf_gauss = use_cf & (y < 0.5 * jnp.abs(x))
-    g_small = _maclaurin(jnp.where(use_small, v, jnp.zeros_like(v)))
+    g_small = _b(_maclaurin(jnp.where(use_small, v, jnp.zeros_like(v))))
     g = jnp.where(use_cf, g_cf, jnp.where(use_taylor, g_taylor, w_w))
     g = jnp.where(use_small, g_small, g)
     return use_taylor | cf_gauss, g
