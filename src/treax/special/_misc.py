@@ -248,11 +248,15 @@ def angled_cpow(
 ) -> jnp.ndarray:
     """Power ``base ** exponent`` with the branch cut along ``arg = branch_angle``.
 
-    Port of treaaams' ``angled_cpow`` (``special/_misc.pyx``): the principal power,
-    times ``exp(-2 pi i exponent)`` where ``arg(base) <= branch_angle``. So
-    ``branch_angle = -pi`` is the principal branch (up to ``base`` on the negative
-    real axis with ``-0`` imaginary part, which is moved to the other sheet, as in
-    treaaams), and ``-pi / 2`` puts the cut on the negative imaginary axis.
+    Port of treaaams' ``angled_cpow`` (``special/_misc.pyx``): the branch contains the
+    positive real axis, i.e. ``arg(base)`` is taken in ``(branch_angle - 2 pi,
+    branch_angle]`` for ``branch_angle >= 0`` and in ``(branch_angle, branch_angle +
+    2 pi]`` otherwise. So the principal power is multiplied by ``exp(-2 pi i
+    exponent)`` where ``arg(base) > branch_angle >= 0`` and by ``exp(2 pi i
+    exponent)`` where ``arg(base) <= branch_angle < 0``. ``branch_angle = -pi`` is the
+    principal branch (up to ``base`` on the negative real axis with ``-0`` imaginary
+    part, which is moved to the other sheet, as in treaaams), and ``-pi / 2`` puts the
+    cut on the negative imaginary axis.
 
     Args:
         base: Complex array.
@@ -265,8 +269,11 @@ def angled_cpow(
     base = jnp.asarray(base)
     base = base.astype(jnp.result_type(base, 1j))
     exponent = jnp.asarray(exponent)
-    lower = jnp.angle(base) <= branch_angle
-    phase = jnp.where(lower, jnp.exp(-2j * jnp.pi * exponent), 1.0)
+    if branch_angle >= 0:
+        beyond, sheet = jnp.angle(base) > branch_angle, -1
+    else:
+        beyond, sheet = jnp.angle(base) <= branch_angle, 1
+    phase = jnp.where(beyond, jnp.exp(2j * jnp.pi * sheet * exponent), 1.0)
     # exp(n log z): log keeps the side of the cut given by the sign of a zero imag
     return jnp.exp(exponent * jnp.log(base)) * phase
 
@@ -277,7 +284,8 @@ def angled_sqrt(x: ArrayLike, branch_angle: float) -> jnp.ndarray:
     Port of treaaams' fused ``angled_sqrt`` (``special/_misc.pyx``): real input gives
     the real square root (NaN for negative values), complex input
     :func:`angled_cpow` ``(x, 0.5, branch_angle)``, i.e. the principal root negated
-    where ``arg(x) <= branch_angle``.
+    beyond the cut (``arg(x) > branch_angle`` for ``branch_angle >= 0``, ``arg(x) <=
+    branch_angle`` otherwise).
 
     Args:
         x: Real or complex array.
@@ -289,6 +297,7 @@ def angled_sqrt(x: ArrayLike, branch_angle: float) -> jnp.ndarray:
     x = jnp.asarray(x)
     if not jnp.issubdtype(x.dtype, jnp.complexfloating):
         return jnp.sqrt(x)
-    lower = jnp.angle(x) <= branch_angle
+    phase = jnp.angle(x)
+    beyond = phase > branch_angle if branch_angle >= 0 else phase <= branch_angle
     root = csqrt(x)
-    return jnp.where(lower, -root, root)
+    return jnp.where(beyond, -root, root)

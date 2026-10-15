@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Branch cut convention** (follows treaaams): `BRANCH_CUT_SQRT_KZ` and
+  `misc.angled_sqrt(x, bc_angle)` now put the cut along `arg = angle`, like the other
+  cuts (before: `arg = -angle`); the treaaams preset is `-pi / 2` (before `pi / 2`,
+  the same cut). `special.angled_cpow` and `special.angled_sqrt` keep the branch with
+  the positive real axis for positive angles too (before, e.g.
+  `angled_sqrt(4, 0.3) = -2`). Results with the default and preset cuts are unchanged.
 - **Complex frequencies** (port of
   [treaaams](https://github.com/jan-david-fischbach/treaaams)): complex `k0` and `kz`
   in `TMatrix.sphere`, `TMatrixC.cylinder` and `SMatrices.interface`; configurable branch
