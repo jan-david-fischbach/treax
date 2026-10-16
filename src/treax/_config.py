@@ -12,14 +12,11 @@ before the first call (or clear the caches with ``jax.clear_caches()``). treax's
 jitted kernels take them (:func:`snapshot`) as static arguments, so a change takes
 effect at their next call.
 
-Two angle conventions are in use, as in treaaams:
-
-* ``BRANCH_CUT_SQRT_KZ`` (:func:`treax.misc.angled_sqrt`, treaaams ``misc.py``): the
-  cut of :math:`\sqrt{k^2 - k_x^2 - k_y^2}` lies along ``arg = -BRANCH_CUT_SQRT_KZ``
-  of the radicand; ``None`` is treams' principal root, negated to ``Im >= 0``.
-* the others (:func:`treax.special.angled_cpow`, treaaams ``special/_misc.pyx``): the
-  cut lies along ``arg = angle`` of the argument. ``-pi`` is the principal branch of
-  the powers and roots, ``pi`` the principal branch of the incomplete gamma function.
+All angles follow one convention, as in treaaams: an angle ``phi`` puts the cut along
+``arg = phi`` of the argument, on the branch that contains the positive real axis
+(``arg`` in ``(phi - 2 pi, phi]`` for ``phi >= 0``, in ``(phi, phi + 2 pi]`` otherwise).
+``-pi`` and ``pi`` are the principal branches. ``BRANCH_CUT_SQRT_KZ = None`` is treams'
+principal root, negated to ``Im >= 0``.
 """
 
 import math
@@ -28,7 +25,7 @@ POLTYPE = "helicity"
 """Default polarization type: ``"helicity"`` or ``"parity"``."""
 
 BRANCH_CUT_SQRT_KZ = None
-"""Cut of ``misc.wave_vec_z`` (``Material.kzs``/``krhos``); treaaams: ``pi / 2``."""
+"""Cut of ``misc.wave_vec_z`` (``Material.kzs``/``krhos``); treaaams: ``-pi / 2``."""
 
 BRANCH_CUT_INCGAMMA = math.pi
 """Cut of ``special.incgamma`` (half-integer orders); treaaams: ``pi / 2``."""
@@ -61,7 +58,7 @@ _TREAMS = {
     "BRANCH_CUT_SQRT_MIE_Z": -math.pi,
 }
 _TREAAAMS = {
-    "BRANCH_CUT_SQRT_KZ": 0.5 * math.pi,
+    "BRANCH_CUT_SQRT_KZ": -0.5 * math.pi,
     "BRANCH_CUT_INCGAMMA": 0.5 * math.pi,
     "BRANCH_CUT_CPOW": -0.5 * math.pi,
     "BRANCH_CUT_SQRT_MIE_N": -math.pi,

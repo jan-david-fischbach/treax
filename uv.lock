@@ -1754,7 +1754,7 @@ wheels = [
 
 [[package]]
 name = "treaaams"
-version = "0.4.6rc5"
+version = "0.4.6rc6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1764,12 +1764,12 @@ dependencies = [
     { name = "threadpoolctl" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/8c/52fea17eeae0a8107610c8cc5030ca6a7ed3c8bd5c8e10bd64cc5d8b36c2/treaaams-0.4.6rc5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c4e18738389b0b76279b83da4901576cc7b06f948b0e29a90ef176f60d5aeddd", size = 7453203, upload-time = "2026-05-05T12:01:00.537Z" },
-    { url = "https://files.pythonhosted.org/packages/65/bf/e4ba024de0f4d9b941b1634a25b6eb736760a6a74d01ac01cea533d57dce/treaaams-0.4.6rc5-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:ae9ecc837947806536407d5e096870e3d2d17aa858e59b47e3cd1ed4bd410ee8", size = 7322082, upload-time = "2026-05-05T12:00:52.985Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/e5/e66c44e0d514ec473e3ce97db54c883fd7ad1aee5e8a3f1066f237bfddf1/treaaams-0.4.6rc5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3587771ca91d95fa51651cfa33232e7e0578fc9bbb731865e745b42a3c304e7f", size = 7583240, upload-time = "2026-05-05T12:00:56.994Z" },
-    { url = "https://files.pythonhosted.org/packages/06/16/adda8b513de74d7a50c2e072951d30b5154f556c5842b5bf68d8e8bf75ff/treaaams-0.4.6rc5-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:8dbb249b7b3990ad778ca42d7d3cc7f67544d7e0430e08031c0be803796faa53", size = 7400161, upload-time = "2026-05-05T12:00:54.869Z" },
-    { url = "https://files.pythonhosted.org/packages/4a/c4/eaae4f5e7763a4b93a7d59caa2aa2a416886fab105ee369ac40f1e3b974d/treaaams-0.4.6rc5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f7e2d793a26e029a725a18c24aae46f86eb75cff3148340306bad382555917e8", size = 7536735, upload-time = "2026-05-05T12:00:58.835Z" },
-    { url = "https://files.pythonhosted.org/packages/4c/37/a8c16db8523f4219935334c4757276d8e0ec11ba5233d6729a5ec1d3364f/treaaams-0.4.6rc5-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:ac6088ac9378e7a3ed503e75e59b58f74dc4cb334bd3578f205e402522e53d1b", size = 7351340, upload-time = "2026-05-05T12:01:01.906Z" },
+    { url = "https://files.pythonhosted.org/packages/67/ed/29108bcd932cf55a13cb58121e4f8e8cd291cf559075165edf188f64b9f1/treaaams-0.4.6rc6-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b5663922ff745b2ef82a7424b9af307101f6070814ddde0ded9a31bc696fe889", size = 7908362, upload-time = "2026-10-15T08:06:01.398Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/26/9c3bc6d07a12982e30f4d7a732cd61083c6fa91c9ce5cee6eea5cbb6bb42/treaaams-0.4.6rc6-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:6f578c25031956e260a73613fd662c86fd72ca28b8a34e1adebc84e47587606b", size = 7778610, upload-time = "2026-10-15T08:06:03.336Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/ed/035a03f052f33117f893cf8458a560904932cecc874d5a6b28670b40c60d/treaaams-0.4.6rc6-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ff1ca0567e06a0639c95133eac7f0fbf0ce2f641307d3f5dd1d6043340eef629", size = 8032635, upload-time = "2026-10-15T08:06:05.384Z" },
+    { url = "https://files.pythonhosted.org/packages/26/08/963b3cf51bb8c7542b2a239794b2519fdf9a1e151d4eb27be1807091194e/treaaams-0.4.6rc6-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:a47184edbcd6356277ee42476a3368a878c43de6ba13bc3118f7f76ee223c5bc", size = 7869212, upload-time = "2026-10-15T08:06:07.483Z" },
+    { url = "https://files.pythonhosted.org/packages/68/e4/028a3f319406479a1e8568b99960c8b1de1c60e7985d7cda66cb37404c00/treaaams-0.4.6rc6-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8fa6f6e4c5c5f69cf1f8356d669efcdf4a5b96767f9d4333ed3272a69a099a19", size = 7980471, upload-time = "2026-10-15T08:06:09.885Z" },
+    { url = "https://files.pythonhosted.org/packages/86/2a/74c333ab835386e6adccd211c4f6186065b2ee3a4b60866b20cc4ebb6475/treaaams-0.4.6rc6-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:57047b6c602055f79a34482aa79cd7ab7ce950660525162e2214767c319db129", size = 7821596, upload-time = "2026-10-15T08:06:11.855Z" },
 ]
 
 [[package]]
@@ -1879,8 +1879,8 @@ requires-dist = [
     { name = "scipy", marker = "extra == 'test'", specifier = ">=1.14,<1.17" },
     { name = "tabulate", marker = "extra == 'bench'" },
     { name = "tabulate", marker = "extra == 'dev'" },
-    { name = "treaaams", marker = "extra == 'dev'", specifier = ">=0.4.6rc5" },
-    { name = "treaaams", marker = "extra == 'oracle'", specifier = ">=0.4.6rc5" },
+    { name = "treaaams", marker = "extra == 'dev'", specifier = ">=0.4.6rc6" },
+    { name = "treaaams", marker = "extra == 'oracle'", specifier = ">=0.4.6rc6" },
     { name = "treams", marker = "extra == 'dev'", specifier = ">=0.4" },
     { name = "treams", marker = "extra == 'oracle'", specifier = ">=0.4" },
 ]

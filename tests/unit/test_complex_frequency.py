@@ -61,8 +61,8 @@ class TestConfig:
         assert config.SINGULARITY_THRESH_REDINCGAMMA == 1e-12
 
     def test_complex_frequency_preset(self, complex_frequency):
-        assert config.BRANCH_CUT_SQRT_KZ == config.BRANCH_CUT_INCGAMMA == math.pi / 2
-        assert config.BRANCH_CUT_CPOW == -math.pi / 2
+        assert config.BRANCH_CUT_SQRT_KZ == config.BRANCH_CUT_CPOW == -math.pi / 2
+        assert config.BRANCH_CUT_INCGAMMA == math.pi / 2
         assert config.BRANCH_CUT_SQRT_MIE_N == config.BRANCH_CUT_SQRT_MIE_Z == -math.pi
 
     @pytest.mark.treaaams
@@ -91,16 +91,25 @@ class TestConfig:
 def _np_angled_cpow(base, exponent, angle):
     """treaaams special/_misc.pyx angled_cpow, transcribed (C carg/cpow)."""
     base = np.asarray(base, complex)
-    sheet = (np.angle(base) > angle).astype(int) - 1
+    phase = np.angle(base)
+    if angle >= 0:
+        sheet = np.where(phase > angle, -1, 0)
+    else:
+        sheet = np.where(phase <= angle, 1, 0)
     return np.exp(exponent * np.log(base)) * np.exp(2j * np.pi * sheet * exponent)
 
 
-def _np_misc_angled_sqrt(x, bc_angle=0.5 * np.pi, nan_tolerance=0):
+def _np_misc_angled_sqrt(x, bc_angle=-0.5 * np.pi, nan_tolerance=0):
     """treaaams misc.py angled_sqrt, verbatim."""
-    arg = bc_angle - np.pi
-    adjusted = np.angle(x * np.exp(1j * arg))
-    adjusted = np.where(np.abs(adjusted) <= (np.pi - nan_tolerance), adjusted, np.nan)
-    return np.sqrt(np.abs(x)) * np.exp(0.5j * (adjusted - arg))
+    x = np.asarray(x, complex)
+    res = np.sqrt(x)
+    phase = np.angle(x)
+    beyond = phase > bc_angle if bc_angle >= 0 else phase <= bc_angle
+    res = np.where(beyond, -res, res)
+    if nan_tolerance > 0:
+        dist = np.abs(np.angle(x * np.exp(-1j * bc_angle)))
+        res = np.where(dist < nan_tolerance, np.nan, res)
+    return res[()]
 
 
 @pytest.fixture
@@ -133,7 +142,7 @@ class TestAngled:
         out = special.angled_sqrt(np.array([4.0, -4.0]), 0.3)
         assert out[0] == 2 and np.isnan(out[1])
 
-    @pytest.mark.parametrize("bc", [math.pi, math.pi / 2, 0.2])
+    @pytest.mark.parametrize("bc", [math.pi, -math.pi / 2, -0.2, 0.2, math.pi / 2])
     def test_misc_sqrt(self, zs, bc):
         np.testing.assert_allclose(
             misc.angled_sqrt(zs, bc), _np_misc_angled_sqrt(zs, bc), rtol=1e-14
@@ -141,8 +150,17 @@ class TestAngled:
 
     def test_misc_sqrt_nan_tolerance(self):
         x = np.array([-1j * (1 + 1e-9j), 1.0])  # next to the cut along -pi/2
-        out = misc.angled_sqrt(x, math.pi / 2, nan_tolerance=1e-3)
+        out = misc.angled_sqrt(x, -math.pi / 2, nan_tolerance=1e-3)
         assert np.isnan(out[0]) and out[1] == 1
+
+    @pytest.mark.parametrize(
+        "angle", [-math.pi, -0.75 * math.pi, -0.1, 0.0, 0.1, 0.75 * math.pi, math.pi]
+    )
+    def test_positive_real_axis(self, angle):
+        """Every cut keeps the branch with the positive real axis (treaaams#17)."""
+        assert special.angled_sqrt(4.0 + 0j, angle) == 2
+        assert misc.angled_sqrt(4.0 + 0j, angle) == 2
+        np.testing.assert_allclose(special.angled_cpow(4.0 + 0j, 1.5, angle), 8)
 
     def test_cut_location(self):
         """Cut along arg = angle: continuous elsewhere, a jump across the ray."""
@@ -278,11 +296,14 @@ class TestIncgamma:
         )
 
     @pytest.mark.treaaams
-    def test_treaaams_integer_nan(self, complex_frequency, treaaams):
-        """D43: treaaams gives NaN for integer n <= 0 at every complex z."""
-        z = np.array([-2 + 0.5j, 1 + 1j])
-        assert np.isnan(treaaams.call("special.incgamma", -1, z)).all()
-        assert np.isfinite(special.incgamma(-1, z)).all()
+    @pytest.mark.parametrize("n", [-3, -1, 0, 1, 2])
+    def test_integer_orders_vs_treaaams(self, complex_frequency, treaaams, n):
+        """D43 (resolved in treaaams#13): equal on both sides of both cuts."""
+        np.testing.assert_allclose(
+            special.incgamma(n, self.Z),
+            treaaams.call("special.incgamma", n, self.Z),
+            rtol=1e-12,
+        )
 
 
 # ---------------------------------------------------------------- Mie, T-matrices
@@ -400,13 +421,10 @@ class TestClusters:
 
     @pytest.mark.treaaams
     def test_cylinder_cluster_vs_treaaams(self, complex_frequency, treaaams):
-        """Upper half plane: equal. Lower half: treaaams flips krho (D44)."""
-
-        def ref(k0):
-            return treaaams.cylinder_cluster(1, k0, 55.0, EPS, POS)
-
-        assert _rel(_cylinder_cluster(K0S[0]), ref(K0S[0])) < 1e-11
-        assert _rel(ref(0.0127 + 1e-10j), ref(0.0127 - 1e-10j)) > 0.1
+        """D44 (resolved in treaaams#14): equal in both half planes."""
+        for k0 in K0S:
+            ref = treaaams.cylinder_cluster(1, k0, 55.0, EPS, POS)
+            assert _rel(_cylinder_cluster(k0), ref) < 1e-11
 
 
 # --------------------------------------------------------------- lattice sums
@@ -549,20 +567,21 @@ class TestPeriodicToPw:
             *args, *rest, poltype=poltype, direction=direction
         )
         ref = treaaams.call(
-            "sw.periodic_to_pw", *args, direction, *rest, poltype=poltype
+            "sw.periodic_to_pw", *args, *rest, poltype=poltype, direction=direction
         )
         np.testing.assert_allclose(ours, ref, rtol=1e-13)
 
     @pytest.mark.treaaams
-    def test_cw_vs_treaaams_up(self, treaaams):
-        """treaaams drops the ky flip without a direction (D45): equal for up waves."""
-        for ky in (0.8 - 0.1j, 0.3j, 0.8):
-            args = (0.2, ky, 0.0, 0, 0.0, 2, 0, 1.3)
-            np.testing.assert_allclose(
-                treax.cw.periodic_to_pw(*args, direction=1),
-                treaaams.call("cw.periodic_to_pw", *args),
-                rtol=1e-13,
-            )
+    @pytest.mark.parametrize("ky", [0.8 - 0.1j, -0.8 + 0.1j, 0.3j, 0.8])
+    @pytest.mark.parametrize("direction", [1, -1, None])
+    def test_cw_vs_treaaams(self, treaaams, ky, direction):
+        """Same keyword ``direction`` as treaaams (``None``: treams' flip of ky)."""
+        args = (0.2, ky, 0.0, 0, 0.0, 2, 0, 1.3)
+        np.testing.assert_allclose(
+            treax.cw.periodic_to_pw(*args, direction=direction),
+            treaaams.call("cw.periodic_to_pw", *args, direction=direction),
+            rtol=1e-13,
+        )
 
 
 # ---------------------------------------------------------------------- S-matrices

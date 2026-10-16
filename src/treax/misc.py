@@ -11,6 +11,7 @@ import jax.numpy as jnp
 from jax.typing import ArrayLike
 
 from treax import _config
+from treax.special._misc import csqrt
 
 __all__ = ["angled_sqrt", "refractive_index", "wave_vec_z"]
 
@@ -43,14 +44,15 @@ def refractive_index(
 
 
 def angled_sqrt(
-    x: ArrayLike, bc_angle: float = 0.5 * jnp.pi, nan_tolerance: float = 0
+    x: ArrayLike, bc_angle: float = -0.5 * jnp.pi, nan_tolerance: float = 0
 ) -> jnp.ndarray:
-    """Square root with its branch cut along ``arg = -bc_angle`` of ``x``.
+    """Square root with its branch cut along ``arg = bc_angle`` of ``x``.
 
-    Port of treaaams' ``misc.angled_sqrt`` (``misc.py``): the argument is rotated by
-    ``bc_angle - pi``, so ``bc_angle = pi`` is the principal root and the default
-    ``pi / 2`` puts the cut on the negative imaginary axis. Arguments within
-    ``nan_tolerance`` of the cut give NaN.
+    Port of treaaams' ``misc.angled_sqrt`` (``misc.py``): the branch contains the
+    positive real axis, i.e. ``arg x`` is taken in ``(bc_angle - 2 pi, bc_angle]`` for
+    ``bc_angle >= 0`` and in ``(bc_angle, bc_angle + 2 pi]`` otherwise. ``bc_angle =
+    +-pi`` is the principal root, and the default ``-pi / 2`` puts the cut on the
+    negative imaginary axis. Arguments within ``nan_tolerance`` of the cut give NaN.
 
     Args:
         x: Complex array.
@@ -61,10 +63,14 @@ def angled_sqrt(
         Complex array of the shape of ``x``.
     """
     x = jnp.asarray(x)
-    rot = bc_angle - jnp.pi
-    angle = jnp.angle(x * jnp.exp(1j * rot))
-    angle = jnp.where(jnp.abs(angle) <= jnp.pi - nan_tolerance, angle, jnp.nan)
-    return jnp.sqrt(jnp.abs(x)) * jnp.exp(0.5j * (angle - rot))
+    x = x.astype(jnp.result_type(x, 1j))
+    # the principal root, negated beyond the cut (exact where the principal root is)
+    phase = jnp.angle(x)
+    beyond = phase > bc_angle if bc_angle >= 0 else phase <= bc_angle
+    root = csqrt(x)
+    res = jnp.where(beyond, -root, root)
+    dist = jnp.abs(jnp.angle(x * jnp.exp(-1j * bc_angle)))
+    return jnp.where(dist < nan_tolerance, jnp.nan, res)
 
 
 def wave_vec_z(kx: ArrayLike, ky: ArrayLike, k: ArrayLike) -> jnp.ndarray:
@@ -72,7 +78,7 @@ def wave_vec_z(kx: ArrayLike, ky: ArrayLike, k: ArrayLike) -> jnp.ndarray:
 
     Port of ``treams.misc.wave_vec_z`` (misc.py:106): by default the complex square
     root, negated where its imaginary part is negative. With
-    ``treax.config.BRANCH_CUT_SQRT_KZ`` set (treaaams: ``pi / 2``) it is
+    ``treax.config.BRANCH_CUT_SQRT_KZ`` set (treaaams: ``-pi / 2``) it is
     :func:`angled_sqrt` with that angle, which equals treams' value for real ``k`` and
     continues analytically to complex ``k`` (resonances). Unlike treaaams, the result is
     then not negated to ``Im >= 0``: that would flip propagating waves below the real

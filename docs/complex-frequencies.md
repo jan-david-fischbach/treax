@@ -23,7 +23,7 @@ them as static arguments).
 
 | setting | default (treams) | `complex_frequency()` (treaaams) | used in |
 |---|---|---|---|
-| `BRANCH_CUT_SQRT_KZ` | `None` (root with `Im >= 0`) | `pi / 2` | `misc.wave_vec_z`, `Material.kzs`/`krhos` |
+| `BRANCH_CUT_SQRT_KZ` | `None` (root with `Im >= 0`) | `-pi / 2` | `misc.wave_vec_z`, `Material.kzs`/`krhos` |
 | `BRANCH_CUT_INCGAMMA` | `pi` | `pi / 2` | `special.incgamma` (half-integer orders), Ewald sums |
 | `BRANCH_CUT_CPOW` | `-pi` | `-pi / 2` | `(-z)^n` in the reduced incomplete gamma function |
 | `BRANCH_CUT_SQRT_MIE_N` | `-pi` | `-pi` | refractive index (spheres), `k_rho` (cylinders) |
@@ -31,9 +31,10 @@ them as static arguments).
 | `SINGULARITY_REDINCGAMMA` | `1e-7` | | regularized value at `z = 0` |
 | `SINGULARITY_THRESH_REDINCGAMMA` | `1e-12` | | threshold of `|z|^2` for it |
 
-`BRANCH_CUT_SQRT_KZ` follows treaaams' `misc.angled_sqrt` convention (the cut lies along
-`arg = -angle` of the radicand); the others follow `special.angled_cpow` (cut along
-`arg = angle`).
+All angles follow treaaams' convention: an angle `phi` puts the cut along `arg = phi` of
+the argument, on the branch that contains the positive real axis (`arg` in
+`(phi - 2 pi, phi]` for `phi >= 0`, in `(phi, phi + 2 pi]` otherwise), so `+-pi` are
+the principal branches.
 
 ## treaaams patches in treax
 
