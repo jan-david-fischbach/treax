@@ -292,6 +292,17 @@ def tau_fun_table(lmax: int, x: ArrayLike, normalized: bool = False) -> jnp.ndar
     return _tau_from(_table(lmax, x, _w(x), bool(normalized)), x, bool(normalized))
 
 
+def _pi_tau_fun_tables(
+    lmax: int, x: jnp.ndarray, w: jnp.ndarray, normalized: bool = False
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Private helper for pi/tau tables from ``x`` and a supplied ``w``.
+
+    Used where ``w = sqrt(1 - x^2)`` is known more accurately from geometry.
+    """
+    p = _table(lmax, x, w, bool(normalized))
+    return _pi_from(p, x, w, bool(normalized)), _tau_from(p, x, bool(normalized))
+
+
 def _tau_from(p, x, normalized):
     """``tau`` table from the ``P`` table ``p = _table(lmax, x, w, normalized)``."""
     lmax = p.shape[-2] - 1
