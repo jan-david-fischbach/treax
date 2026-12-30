@@ -1,0 +1,54 @@
+format: jb-book
+root: myst/index
+parts:
+  - caption: User guide
+    chapters:
+      - file: getting-started
+      - file: migration
+      - file: examples
+      - file: performance
+      - file: complex-frequencies
+  - caption: API reference
+    chapters:
+      - file: myst/api/core
+      - file: myst/api/operators
+      - file: myst/api/kernels
+      - file: myst/api/lattice
+      - file: myst/api/special
+      - file: myst/api/io
+  - caption: Design
+    chapters:
+      - file: ARCHITECTURE
+      - file: adr/001-k-batch-axis
+      - file: adr/002-evaluation-strategy
+      - file: adr/003-pytrees
+      - file: adr/004-precision-numerics
+      - file: adr/005-lattice-truncation
+      - file: PORTING_MAP
+      - file: treams_discrepancies
+  - caption: Benchmarks
+    chapters:
+      - file: benchmarks/README
+      - file: benchmarks/0.4
+      - file: benchmarks/2.1
+      - file: benchmarks/2.2
+      - file: benchmarks/2.3
+      - file: benchmarks/2.4
+      - file: benchmarks/2.5
+      - file: benchmarks/2.6
+      - file: benchmarks/2.7
+      - file: benchmarks/2.9
+      - file: benchmarks/2.10
+      - file: benchmarks/2.12
+      - file: benchmarks/3.1
+      - file: benchmarks/3.2
+      - file: benchmarks/3.3
+      - file: benchmarks/3.5
+      - file: benchmarks/e1.1
+      - file: benchmarks/e1.2
+      - file: benchmarks/e1.4
+      - file: benchmarks/e3.7
+      - file: benchmarks/e4.7
+      - file: benchmarks/e5.8
+      - file: benchmarks/e7.2
+      - file: benchmarks/treams-rs

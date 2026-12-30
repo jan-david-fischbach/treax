@@ -48,7 +48,7 @@ evaluation of the `_reccw1d` n-sum, not from truncation.) Two findings change de
 of the decision below: treams' 3d cap of 9 shells is too small for the reciprocal sum
 from k a ~ 25 (at k a = 30 treams is off by 7.5e-7 relative; 16 shells are needed), and
 the original bucket set, which stopped at 16, jumps to 199 in 1d. Details:
-[`docs/benchmarks/e1.4.md`](../benchmarks/e1.4.md#1d-and-3d-with-the-real-summands).
+[`docs/benchmarks/e1.4.md`](../benchmarks/e1.4.md).
 
 ## Options
 (a) **Fixed maximal cube plus mask.** Simple and differentiable, but it always pays for

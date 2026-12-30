@@ -12,3 +12,4 @@ benchmarks/results/*.json
 *.obtained.*
 .coverage
 htmlcov/
+docs/_build/

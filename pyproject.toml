@@ -43,11 +43,12 @@ oracle = ["treams>=0.4", "scipy<1.17", "treaaams>=0.4.6rc6"]
 io = ["h5py"]
 bench = ["pytest-benchmark", "tabulate"]
 cuda = ["jax[cuda12]>=0.10"]
-docs = ["mkdocs-material>=9", "mkdocstrings[python]>=0.25"]
+docs = ["jupyter-book<2", "mkdocs-material>=9", "mkdocstrings[python]>=0.25"]
 dev = ["treax[test,oracle,bench,io]", "ruff>=0.6", "pre-commit"]
 
 [project.urls]
 Homepage = "https://github.com/jan-david-fischbach/treax"
+Documentation = "https://jan-david-fischbach.github.io/treax/"
 Repository = "https://github.com/jan-david-fischbach/treax"
 Issues = "https://github.com/jan-david-fischbach/treax/issues"
 Changelog = "https://github.com/jan-david-fischbach/treax/blob/main/CHANGELOG.md"

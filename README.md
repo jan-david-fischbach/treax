@@ -39,7 +39,9 @@ locally, not in CI (see docs/benchmarks/README.md).
 
 ## Documentation
 
-User guides (build with `uv run --extra docs mkdocs serve`):
+Published docs: [Jupyter Book on GitHub Pages](https://jan-david-fischbach.github.io/treax/).
+User guides (build the MkDocs site with `uv run --extra docs mkdocs serve` or the
+Jupyter Book site with `uv run --extra docs jb build docs`):
 [getting started](docs/getting-started.md), [migrating from treams](docs/migration.md),
 [examples](docs/examples.md), [performance guide](docs/performance.md); runnable
 scripts in [examples/](examples/).
