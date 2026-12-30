@@ -59,3 +59,4 @@ nav:
 not_in_nav: |
   adr/000-template.md
   benchmarks/*.md
+  myst/**

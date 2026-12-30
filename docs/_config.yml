@@ -1,0 +1,37 @@
+title: treax
+author: treax contributors
+
+execute:
+  execute_notebooks: off
+
+html:
+  home_page_in_navbar: true
+  use_edit_page_button: true
+  use_repository_button: true
+  use_issues_button: true
+  baseurl: https://jan-david-fischbach.github.io/treax/
+
+repository:
+  url: https://github.com/jan-david-fischbach/treax
+  path_to_book: docs
+  branch: main
+
+parse:
+  myst_enable_extensions:
+    - colon_fence
+    - dollarmath
+    - linkify
+    - substitution
+    - tasklist
+
+sphinx:
+  extra_extensions:
+    - sphinx.ext.autodoc
+    - sphinx.ext.autosummary
+    - sphinx.ext.napoleon
+    - sphinx.ext.viewcode
+  config:
+    exclude_patterns:
+      - index.md
+      - adr/000-template.md
+      - api/*.md
