@@ -1,8 +1,5 @@
 name: CI
-# Jobs run on the self-hosted runner `treax` (12 cores; set up on the maintainer's
-# workstation, ~/.config/systemd/user/gh-runner-treax.service). Caches (uv, JAX
-# compilations) live on the runner's disk next to the workspace instead of the GitHub
-# cache service.
+# Jobs run on GitHub-hosted CPU runners.
 #
 # CI load: PRs test one Python version (3.13, with treams, so the oracle tests run in
 # the same job); pushes to main run the full 3.11-3.13 matrix. Docs-only changes skip
@@ -21,15 +18,14 @@ permissions:
 env:
   UV_CACHE_DIR: ${{ github.workspace }}/../uv-cache
 
-# A newer run on the same PR or branch (also main) cancels the older one: only the
-# latest commit is tested in full, which keeps the single self-hosted runner free.
+# Cancel older runs on the same PR or branch; test only the newest commit.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
-    runs-on: [self-hosted, treax]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -43,14 +39,14 @@ jobs:
       - run: uvx --from "$RUFF" ruff check --output-format=github .
       - run: uvx --from "$RUFF" ruff format --check .
       # file hygiene hooks of .pre-commit-config.yaml (ruff runs above, at the locked
-      # version); pre-commit 4 needs git >= 2.35, the runner has 2.30
-      - run: uvx --from "pre-commit<4" pre-commit run --all-files --show-diff-on-failure
+      # version)
+      - run: uvx --from pre-commit pre-commit run --all-files --show-diff-on-failure
         env:
           SKIP: ruff-check,ruff-format
 
   test:
     name: test (py${{ matrix.python }})
-    runs-on: [self-hosted, treax]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
