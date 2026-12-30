@@ -14,7 +14,7 @@ import numpy as np
 from jax.typing import ArrayLike
 
 from treax import _config
-from treax.special import pi_fun_table, tau_fun_table
+from treax.special._legendre import _pi_tau_fun_tables, _w
 
 __all__ = ["permute_xyz", "to_cw", "to_sw", "translate"]
 
@@ -105,13 +105,15 @@ def to_sw(
     k = _sqrt(kx * kx + ky * ky + kz * kz)
     phase, zero_xy = _safe_div(kx - 1j * ky, kxy)
     costheta = kz / k
+    sintheta = kxy / k
     if not jnp.issubdtype(costheta.dtype, jnp.complexfloating):
         # |kz / k| <= 1 exactly, but XLA may evaluate it as kz * rsqrt(k^2) and land
         # 1 ulp outside, where the real Legendre tables return NaN (#147)
         costheta = jnp.clip(costheta, -1, 1)
     lmax = int(max(np.max(np.abs(l)), np.max(np.abs(m)), 1))
-    tau = tau_fun_table(lmax, costheta)
-    pi = pi_fun_table(lmax, costheta)
+    complex_input = jnp.issubdtype(costheta.dtype, jnp.complexfloating)
+    angular_w = jnp.where(complex_input, _w(costheta), sintheta)
+    pi, tau = _pi_tau_fun_tables(lmax, costheta, angular_w)
     shape = jnp.broadcast_shapes(l.shape, m.shape, costheta.shape)
     lc, mc = np.clip(l, 0, lmax), np.clip(m, -lmax, lmax)
     idx = np.broadcast_to(lc * (2 * lmax + 1) + mc + lmax, shape)

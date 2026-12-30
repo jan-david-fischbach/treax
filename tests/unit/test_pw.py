@@ -140,3 +140,11 @@ def test_to_sw_pole_under_jit():
 
     for k0 in (2 * np.pi / 1000, 0.006, 1.3):
         np.testing.assert_allclose(jax.jit(coef)(k0), coef(k0), rtol=1e-12, atol=1e-15)
+
+
+def test_to_sw_axis_m0_under_jit():
+    # #152: for axis-aligned waves, XLA may round cos(theta) to 1 ulp inside [-1, 1]
+    # and sqrt(1 - cos^2) then yields ~1e-8 instead of 0.
+    f = jax.jit(lambda k0: pw.to_sw(3, 0, 0, 0.0, 0.0, k0, 0))
+    for k0 in (2 * np.pi / 1000, 0.006, 1.3):
+        np.testing.assert_allclose(f(k0), 0.0, rtol=0.0, atol=1e-15)
